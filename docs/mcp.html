@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MCP server for agents · RepoAtlas Docs</title>
+  <meta name="description" content="Set up the RepoAtlas MCP server for Claude Code, Cursor, VS Code, Codex and other agents: a configuration builder, the tools, the size-capped codebase map, fallbacks and the security model.">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="canonical" href="https://aadithyaale.github.io/Repoatlas/mcp.html">
+  <link rel="stylesheet" href="assets/css/docs.css">
+  <script>(function(){try{var t=localStorage.getItem("repoatlas-docs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <script src="assets/config.js"></script>
+  <script src="assets/js/docs.js" defer></script>
+  <script src="assets/js/mcp.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+  <a class="brand" href="index.html"><img src="assets/img/logo.svg" alt="" width="30" height="30"><span>RepoAtlas</span><span class="brand-sub">Docs</span></a>
+  <nav class="top-nav" aria-label="Primary">
+    <a href="getting-started.html">Guide</a>
+    <a href="mcp.html" aria-current="page">MCP</a>
+    <a href="architecture.html">Architecture</a>
+    <a href="workflows.html">Workflows</a>
+    <a href="algorithms.html">Algorithms</a>
+    <a href="api.html">API</a>
+    <a href="self-hosting.html">Self-hosting</a>
+    <a href="faq.html">FAQ</a>
+  </nav>
+  <div class="header-actions">
+    <a class="icon-btn" href="#" data-app-link data-app-optional hidden>Open app</a>
+    <a class="icon-btn" href="https://github.com/AadithyaAle/Repoatlas" aria-label="RepoAtlas on GitHub">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+    </a>
+    <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-label="Toggle colour theme" aria-pressed="false">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+  </div>
+</header>
+<div class="nav-overlay" aria-hidden="true"></div>
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+    <button class="icon-btn sidebar-close" type="button" data-menu-close aria-label="Close navigation">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <nav aria-label="Documentation pages">
+      <h2>Introduction</h2>
+      <ul>
+        <li><a href="index.html">Overview</a></li>
+        <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="mcp.html" aria-current="page">MCP for agents</a></li>
+      </ul>
+      <h2>Concepts</h2>
+      <ul>
+        <li><a href="architecture.html">Architecture</a></li>
+        <li><a href="workflows.html">Workflows</a></li>
+        <li><a href="algorithms.html">Algorithms</a></li>
+      </ul>
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="api.html">API reference</a></li>
+        <li><a href="self-hosting.html">Self-hosting</a></li>
+        <li><a href="faq.html">FAQ &amp; limitations</a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-ext">
+      <ul>
+        <li><a href="https://github.com/AadithyaAle/Repoatlas">GitHub repository</a></li>
+        <li><a href="https://github.com/AadithyaAle/Repoatlas/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/AadithyaAle/Repoatlas/blob/main/SECURITY.md">Security policy</a></li>
+      </ul>
+    </div>
+  </aside>
+
+  <main id="main" class="content" tabindex="-1">
+    <article class="prose">
+      <span class="eyebrow">Agents</span>
+      <h1>MCP server for coding agents</h1>
+      <p class="lead">RepoAtlas runs as a local <a href="https://modelcontextprotocol.io">Model Context Protocol</a> server so Claude Code, Cursor, VS Code, Codex and other agents learn a codebase from a few compact answers instead of reading file after file. It indexes your local checkout, uncommitted changes included, and never runs your code.</p>
+
+      <div class="cards two">
+        <div class="card"><h3>Fewer tokens</h3><p>One <code>repo_overview</code> call (about 1 KB of JSON) replaces listing and opening dozens of files. Every list is capped and says how much it hid.</p></div>
+        <div class="card"><h3>Safer edits</h3><p><code>get_file_context</code> before an edit, <code>check_change</code> after it: new import cycles, imports of deleted files and syntax errors fail the check.</p></div>
+      </div>
+
+      <h2 id="setup">Set it up</h2>
+      <p>You need <a href="https://docs.astral.sh/uv/">uv</a>, <code>git</code> and a clone of RepoAtlas. The server works on any Python, JavaScript or TypeScript repository, not only this one.</p>
+      <ol class="steps">
+        <li>Clone RepoAtlas once, anywhere: <code>git clone https://github.com/AadithyaAle/Repoatlas.git ~/tools/Repoatlas</code></li>
+        <li>Fill in the builder below and copy the result into your agent. The first start downloads dependencies, so give it a minute.</li>
+        <li>Ask your agent to "call repo_overview". If it answers with your repository's files, you are done.</li>
+      </ol>
+
+      <div class="mcp-builder" data-mcp-builder hidden>
+        <div class="mcp-fields">
+          <label>Agent
+            <select data-mcp-client>
+              <option value="claude-code">Claude Code (CLI)</option>
+              <option value="claude-desktop">Claude Desktop</option>
+              <option value="cursor">Cursor</option>
+              <option value="vscode">VS Code (Copilot agent mode)</option>
+              <option value="windsurf">Windsurf</option>
+              <option value="codex">Codex CLI</option>
+              <option value="generic">Other MCP client (JSON)</option>
+            </select>
+          </label>
+          <label>Where you cloned RepoAtlas
+            <input type="text" data-mcp-atlas value="/home/you/tools/Repoatlas" spellcheck="false" autocomplete="off">
+          </label>
+          <label>Repository the agent works on
+            <input type="text" data-mcp-repo value="/home/you/code/your-repo" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="mcp-check"><input type="checkbox" data-mcp-map> Let agents write the codebase map (<code>.repoatlas/MAP.md</code>, the only file RepoAtlas can write)</label>
+        </div>
+        <p class="small muted" data-mcp-where></p>
+        <p class="small mcp-warn" data-mcp-warn role="status" hidden></p>
+        <div class="code-block">
+          <pre data-enhanced="1" data-mcp-output><code></code></pre>
+          <button type="button" class="copy-btn" data-mcp-copy aria-label="Copy configuration to clipboard">Copy</button>
+        </div>
+        <p class="small muted">Nothing you type leaves this page: the configuration is built in your browser.</p>
+      </div>
+
+      <div data-mcp-static>
+        <p class="small muted">The interactive builder needs JavaScript. Replace the two paths in these snippets with your own absolute paths.</p>
+        <h3 id="claude-code">Claude Code</h3>
+<pre><code class="language-bash">claude mcp add repoatlas -- uv run --directory /abs/path/Repoatlas/backend --extra mcp \
+  python -m app.mcp_server --root /abs/path/to/your-repo</code></pre>
+        <h3 id="json-clients">Claude Desktop, Cursor, Windsurf and other JSON configs</h3>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "repoatlas": {
+      "command": "uv",
+      "args": ["run", "--directory", "/abs/path/Repoatlas/backend", "--extra", "mcp",
+               "python", "-m", "app.mcp_server", "--root", "/abs/path/to/your-repo"]
+    }
+  }
+}</code></pre>
+        <p class="small">VS Code uses <code>.vscode/mcp.json</code> with a top-level <code>"servers"</code> key and <code>"type": "stdio"</code>. Codex uses <code>[mcp_servers.repoatlas]</code> in <code>~/.codex/config.toml</code> with the same <code>command</code> and <code>args</code>.</p>
+      </div>
+
+      <h2 id="tools">Tools</h2>
+      <table>
+        <thead><tr><th>Tool</th><th>When to call it</th></tr></thead>
+        <tbody>
+          <tr><td><code>repo_overview</code></td><td>Once per session: languages, layout, entry points, core files, riskiest files, cycles, and whether the codebase map is fresh.</td></tr>
+          <tr><td><code>find_symbol</code></td><td>Locate a class, function, export or file by (partial) name.</td></tr>
+          <tr><td><code>get_file_context</code></td><td>Before editing a file: role, imports, dependents, risk, symbols, tests and a hint.</td></tr>
+          <tr><td><code>blast_radius</code></td><td>Files impacted by changing a set of paths, by import depth, plus tests to run.</td></tr>
+          <tr><td><code>find_tests_for</code></td><td>Tests that cover a set of paths.</td></tr>
+          <tr><td><code>check_change</code></td><td>After editing: diff the working tree against a git ref. Returns <code>pass</code>, <code>warn</code> or <code>fail</code> with reasons.</td></tr>
+          <tr><td><code>codebase_map</code></td><td>Status of <code>.repoatlas/MAP.md</code>; with <code>write: true</code> it refreshes the map when map writes are allowed.</td></tr>
+        </tbody>
+      </table>
+      <p>Also available: resources <code>repoatlas://guide</code>, <code>repoatlas://overview</code> and <code>repoatlas://map</code>, and prompts <code>onboard</code> and <code>safe_change</code>.</p>
+
+      <h2 id="codebase-map">The codebase map: skip tool calls entirely</h2>
+      <p>Most sessions start with the same question: what is in this repository? Instead of asking the server every time, RepoAtlas can write the answer once to <code>.repoatlas/MAP.md</code>, a Markdown overview of at most 6 KB with the layout, core files, entry points, risky files, god modules, cycles and possibly unused files. Agents read that one file and only reach for the tools when they need more.</p>
+      <div class="callout tip">
+        <span class="callout-title">Strict limits on what gets written</span>
+        <ul>
+          <li><strong>One file, one place.</strong> RepoAtlas only ever writes <code>.repoatlas/MAP.md</code> inside the repository root. No other overview, notes or <code>.md</code> files are created, and the guide tells agents not to create their own.</li>
+          <li><strong>Off by default.</strong> The MCP server stays read-only unless you start it with <code>--allow-map-write</code> (or tick the box in the builder).</li>
+          <li><strong>Never clobbers your files.</strong> An existing <code>MAP.md</code> without the RepoAtlas marker is left alone, and symlinked folders or files are refused.</li>
+          <li><strong>Only when stale.</strong> The map carries a fingerprint of the import graph. Editing function bodies keeps it fresh; adding, removing or re-wiring files makes it stale. Fresh maps are not rewritten.</li>
+          <li><strong>Size-capped and atomic.</strong> Sections are dropped from the end to stay under 6 KB, and the file is replaced in one rename.</li>
+        </ul>
+      </div>
+      <p>Write or refresh it from a shell, a git hook or CI. This path does not need the MCP SDK or an MCP client:</p>
+<pre><code class="language-bash">uv run --directory /abs/path/Repoatlas/backend python -m app.mcp_server \
+  --root /abs/path/to/your-repo --write-map</code></pre>
+      <p>Then point your agent at it with one line in its instructions file, for example in <code>CLAUDE.md</code> or <code>AGENTS.md</code>:</p>
+<pre><code class="language-text">Read .repoatlas/MAP.md before exploring the code. Use RepoAtlas tools only for what it lacks.</code></pre>
+      <p>Commit the map if your team wants it, or add <code>.repoatlas/</code> to <code>.gitignore</code> to keep it local. <code>check_change</code> ignores it either way.</p>
+
+      <h2 id="fallbacks">Graceful fallbacks</h2>
+      <table>
+        <thead><tr><th>Situation</th><th>What happens</th></tr></thead>
+        <tbody>
+          <tr><td>MCP SDK not installed</td><td>The server exits with the install command and suggests <code>--write-map</code>, which needs no SDK.</td></tr>
+          <tr><td>Your agent has no MCP support</td><td>Generate <code>.repoatlas/MAP.md</code> and reference it from the agent's instructions file.</td></tr>
+          <tr><td>Not a git repository</td><td>Every tool works from the file system except <code>check_change</code>, which explains that it needs git.</td></tr>
+          <tr><td>Very large repository</td><td>The first 5,000 source files are indexed and answers say <code>truncated</code>. Raise it with <code>--max-files</code>.</td></tr>
+          <tr><td>Huge, binary or non-UTF-8 files</td><td>Skipped and reported, never sent to the agent.</td></tr>
+          <tr><td>Bad path or git ref</td><td>A short tool error with <code>did_you_mean</code> suggestions, never a crash.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="security">Security model</h2>
+      <ul>
+        <li>Analysed code is parsed, never imported or executed. The only subprocess is <code>git</code> with read-only subcommands, with hooks and fsmonitor disabled.</li>
+        <li>Every path an agent sends must resolve inside <code>--root</code>; <code>..</code>, absolute paths elsewhere and symlink escapes are refused.</li>
+        <li>Symlinked and special files (FIFOs, devices) in the repository are not indexed, so a malicious repository cannot pull files from outside it into your agent's context.</li>
+        <li>Git refs are validated so they can never be read as options. Tool inputs are capped (at most 200 paths per call, list limits up to 100).</li>
+        <li>File and symbol names come from repository content; the server tells agents to treat them as data. Names written to the map are stripped of Markdown and comment syntax.</li>
+      </ul>
+
+      <h2 id="troubleshooting">Troubleshooting</h2>
+      <ul>
+        <li><strong>The agent sees no tools.</strong> Use absolute paths. JSON configs do not expand <code>~</code>. Restart the client after editing its config.</li>
+        <li><strong>The first call is slow.</strong> uv installs dependencies on first start, and the first index of a big repository takes a few seconds. Later calls reuse the cached index.</li>
+        <li><strong>Test it by hand.</strong> Run the command from the builder in a terminal: it should wait silently for MCP messages. Press Ctrl+C to stop it.</li>
+      </ul>
+    </article>
+
+    <nav class="pager" aria-label="Pagination">
+      <a href="getting-started.html"><small>Previous</small>← Getting started</a>
+      <a class="next" href="architecture.html"><small>Next</small>Architecture →</a>
+    </nav>
+    <div class="page-meta">
+      <a href="https://github.com/AadithyaAle/Repoatlas/blob/main/docs/mcp.html">Edit this page on GitHub</a>
+      <span class="muted">Source: <a href="https://github.com/AadithyaAle/Repoatlas/tree/main/backend/app/mcp_server">backend/app/mcp_server</a>.</span>
+    </div>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <div data-toc><h2>On this page</h2></div>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="inner">
+    <span>© RepoAtlas contributors · MIT License</span>
+    <nav aria-label="Footer">
+      <a href="getting-started.html">Guide</a>
+      <a href="api.html">API</a>
+      <a href="self-hosting.html">Self-hosting</a>
+      <a href="https://github.com/AadithyaAle/Repoatlas">GitHub</a>
+      <a href="https://github.com/AadithyaAle/Repoatlas/blob/main/SECURITY.md">Security</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

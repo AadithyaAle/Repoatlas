@@ -34,6 +34,7 @@ jobs:
             --exclude '^https://api\.example\.invalid'
             --exclude '^http://localhost'
             --exclude '^https://aadithyaale\.github\.io/Repoatlas'
+            --exclude '^https://github\.com/AadithyaAle/Repoatlas/blob/main/docs/mcp\.html'
             README.md CONTRIBUTING.md SECURITY.md backend/README.md frontend/README.md
             'docs/**/*.html'
           fail: true
@@ -84,6 +85,7 @@ jobs:
             README.md
             https://aadithyaale.github.io/Repoatlas/
             https://aadithyaale.github.io/Repoatlas/getting-started.html
+            https://aadithyaale.github.io/Repoatlas/mcp.html
             https://aadithyaale.github.io/Repoatlas/architecture.html
             https://aadithyaale.github.io/Repoatlas/workflows.html
             https://aadithyaale.github.io/Repoatlas/algorithms.html

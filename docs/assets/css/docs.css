@@ -637,3 +637,16 @@ svg .arrow-head-hot { fill: var(--brand); }
 .role-try label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--fg-muted); }
 .role-try input { width: 96px; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--fg); padding: 0 8px; font: 14px var(--font-mono); }
 .role-try output { font-size: 14px; }
+
+/* -------------------------------------------------------------- MCP setup builder */
+.mcp-builder { margin: 8px 0 28px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev); }
+.mcp-fields { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-bottom: 12px; }
+.mcp-fields label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
+.mcp-fields input[type="text"], .mcp-fields select {
+  font: 14px var(--font-mono); color: var(--fg); background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; min-width: 0;
+}
+.mcp-fields input[type="text"]:focus-visible, .mcp-fields select:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.mcp-fields .mcp-check { grid-column: 1 / -1; flex-direction: row; align-items: center; font-weight: 500; }
+.mcp-warn { color: var(--drift-review); }
+.mcp-builder pre { white-space: pre-wrap; overflow-wrap: anywhere; }

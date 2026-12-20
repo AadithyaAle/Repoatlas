@@ -1,3 +1,3 @@
-from app.mcp_server.server import main
+from app.mcp_server.cli import main
 
 main()

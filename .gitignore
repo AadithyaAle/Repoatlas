@@ -7,6 +7,9 @@
 /PLAN*.md
 /NOTES*.md
 
+# --- Generated agent codebase map (python -m app.mcp_server --write-map) ---
+/.repoatlas/
+
 # --- Secrets ---
 .env
 .env.*
