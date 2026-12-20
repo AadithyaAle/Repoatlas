@@ -28,7 +28,7 @@ export type FileNodeData = {
 export type FileFlowNode = Node<FileNodeData, "file">;
 
 /** Below this zoom level nodes render as compact blocks (far fewer DOM nodes to paint). */
-const LOD_ZOOM = 0.4;
+export const LOD_ZOOM = 0.4;
 const zoomedOutSelector = (s: ReactFlowState) => s.transform[2] < LOD_ZOOM;
 
 const HANDLE_STYLE: React.CSSProperties = {

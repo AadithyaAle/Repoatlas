@@ -47,7 +47,7 @@ import {
 } from "@/lib/dashboard/breakdown";
 import { formatPercent } from "@/lib/dashboard/format";
 import { HEALTH_TONE_META, healthTone, healthyShare } from "@/lib/dashboard/health";
-import { cn, formatNumber, shortSha } from "@/lib/utils";
+import { cn, formatCycleCount, formatNumber, shortSha } from "@/lib/utils";
 
 function repoSlug(repository: Pick<Repository, "owner" | "name">): string {
   return `${repository.owner}/${repository.name}`;
@@ -189,11 +189,19 @@ function ToursSection({
 // Latest analysis
 // ---------------------------------------------------------------------------
 
-function AnalysisStat({ label, value }: { label: string; value: number | null }) {
+function AnalysisStat({
+  label,
+  value,
+  format = formatNumber,
+}: {
+  label: string;
+  value: number | null;
+  format?: (value: number | null) => string;
+}) {
   return (
     <div>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-xl font-semibold tabular-nums">{formatNumber(value)}</dd>
+      <dd className="text-xl font-semibold tabular-nums">{format(value)}</dd>
     </div>
   );
 }
@@ -297,7 +305,7 @@ function LatestAnalysisCard({
             <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <AnalysisStat label="Files analyzed" value={analysis.analyzed_files} />
               <AnalysisStat label="Import edges" value={analysis.edge_count} />
-              <AnalysisStat label="Cycles" value={analysis.cycle_count} />
+              <AnalysisStat label="Cycles" value={analysis.cycle_count} format={formatCycleCount} />
               <AnalysisStat label="External imports" value={analysis.external_imports} />
             </dl>
             {languages.length > 0 && (

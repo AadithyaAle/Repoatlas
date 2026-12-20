@@ -33,7 +33,7 @@ import {
   orderRoleBreakdown,
 } from "@/lib/dashboard/breakdown";
 import { RISK_LEVEL_META } from "@/lib/dashboard/health";
-import { cn, formatNumber, shortSha } from "@/lib/utils";
+import { MAX_REPORTED_CYCLES, cn, formatNumber, shortSha } from "@/lib/utils";
 
 import { RiskLevelBadge } from "./risk-level-badge";
 
@@ -210,7 +210,11 @@ export function RepoAnalyticsCard({ analytics }: { analytics: RepoAnalytics }) {
             label="Cycles"
             value={analytics.cycle_count}
             warn={analytics.cycle_count > 0}
-            hint="Circular import chains"
+            hint={
+              analytics.cycle_count >= MAX_REPORTED_CYCLES
+                ? `Circular import chains (shortest ${MAX_REPORTED_CYCLES} listed; more exist)`
+                : "Circular import chains"
+            }
           />
           <KpiTile
             icon={Crown}

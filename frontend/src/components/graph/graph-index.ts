@@ -14,6 +14,8 @@ export type GraphIndex = {
   roleCounts: Record<FileRole, number>;
   languageCounts: Partial<Record<Language, number>>;
   circularCount: number;
+  /** Size of every cycle group (strongly connected component), largest first. */
+  cycleGroupSizes: number[];
 };
 
 export function buildGraphIndex(graph: Graph): GraphIndex {
@@ -30,12 +32,14 @@ export function buildGraphIndex(graph: Graph): GraphIndex {
   };
   const languageCounts: Partial<Record<Language, number>> = {};
   let circularCount = 0;
+  const groupSizes = new Map<number, number>();
 
   for (const node of graph.nodes) {
     byPath.set(node.path, node);
     roleCounts[node.role] += 1;
     languageCounts[node.language] = (languageCounts[node.language] ?? 0) + 1;
     if (node.is_circular) circularCount += 1;
+    if (node.scc_id !== null) groupSizes.set(node.scc_id, (groupSizes.get(node.scc_id) ?? 0) + 1);
   }
 
   for (const edge of graph.edges) {
@@ -56,7 +60,19 @@ export function buildGraphIndex(graph: Graph): GraphIndex {
   const pagerankRank = new Map<string, number>();
   byPagerank.forEach((node, i) => pagerankRank.set(node.path, i + 1));
 
-  return { byPath, outgoing, incoming, pagerankRank, byPagerank, roleCounts, languageCounts, circularCount };
+  const cycleGroupSizes = Array.from(groupSizes.values()).sort((a, b) => b - a);
+
+  return {
+    byPath,
+    outgoing,
+    incoming,
+    pagerankRank,
+    byPagerank,
+    roleCounts,
+    languageCounts,
+    circularCount,
+    cycleGroupSizes,
+  };
 }
 
 /** Group a blast radius' `depth_by_path` into ascending depth buckets (paths sorted). */

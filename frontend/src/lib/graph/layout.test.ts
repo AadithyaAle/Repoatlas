@@ -118,6 +118,58 @@ describe("layoutGraph", () => {
   });
 });
 
+describe("layoutGraph on large graphs (fast layered path)", () => {
+  // Deterministic pseudo-random monorepo-shaped graph, well above the dagre limits.
+  function bigGraph(size: number) {
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const paths = Array.from({ length: size }, (_, i) => `packages/p${i % 9}/src/f${String(i).padStart(4, "0")}.ts`);
+    const big: { source: string; target: string }[] = [];
+    for (let i = 0; i < size; i++) {
+      for (let k = 0; k < 4; k++) {
+        const j = Math.floor(rand() * size);
+        if (j !== i) big.push({ source: paths[i]!, target: paths[j]! }); // includes cycles
+      }
+    }
+    return { bigNodes: paths.map((p) => node(p)), bigEdges: big };
+  }
+
+  it("lays out 1,500 files / 6,000 imports quickly, deterministically and without overlaps", () => {
+    const { bigNodes, bigEdges } = bigGraph(1500);
+    const started = performance.now();
+    const a = layoutGraph(bigNodes, bigEdges, { direction: "LR" });
+    expect(performance.now() - started).toBeLessThan(1500); // dagre took ~48 s on such graphs
+    const b = layoutGraph([...bigNodes].reverse(), [...bigEdges].reverse(), { direction: "LR" });
+    expect(b.positions).toEqual(a.positions);
+    expect(Object.keys(a.positions)).toHaveLength(1500);
+
+    const columns = new Map<number, number[]>();
+    for (const p of Object.values(a.positions)) {
+      const ys = columns.get(p.x) ?? [];
+      ys.push(p.y);
+      columns.set(p.x, ys);
+    }
+    for (const ys of columns.values()) {
+      ys.sort((m, n) => m - n);
+      for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(NODE_HEIGHT);
+    }
+    for (const p of Object.values(a.positions)) expect(p.x % 1 === 0 && p.y % 1 === 0).toBe(true);
+  });
+
+  it("keeps importers before the files they import on acyclic edges", () => {
+    const paths = Array.from({ length: 400 }, (_, i) => `src/m${String(i).padStart(3, "0")}.ts`);
+    const chainEdges = paths.slice(1).map((p, i) => ({ source: paths[i]!, target: p }));
+    const fanEdges = paths.slice(2).map((p) => ({ source: paths[0]!, target: p }));
+    const lr = layoutGraph(paths.map((p) => node(p)), [...chainEdges, ...fanEdges], { direction: "LR" });
+    for (const e of chainEdges) expect(lr.positions[e.source]!.x).toBeLessThan(lr.positions[e.target]!.x);
+    const tb = layoutGraph(paths.map((p) => node(p)), [...chainEdges, ...fanEdges], { direction: "TB" });
+    for (const e of chainEdges) expect(tb.positions[e.source]!.y).toBeLessThan(tb.positions[e.target]!.y);
+  });
+});
+
 describe("folders", () => {
   it("derives the grouping folder", () => {
     expect(topLevelFolder("README.md")).toBe(ROOT_FOLDER);

@@ -29,9 +29,12 @@ HIGH_IN_DEGREE = 5
 HIGH_OUT_DEGREE = 5
 LOW_OUT_DEGREE = 2
 
-# The DFS stops recording concrete cycles after this many (found in deterministic DFS order).
-# circular_nodes / circular_edges / scc_id_by_node are always complete (computed via Tarjan).
+# At most this many concrete cycles are reported. circular_nodes / circular_edges /
+# scc_id_by_node are always complete (computed via Tarjan): a big repo can have millions of
+# elementary cycles, so the SCCs ("cycle groups") are the honest size of the problem.
 MAX_REPORTED_CYCLES = 100
+# Edge visits allowed for the shortest-cycle BFS pass (keeps huge SCCs fast).
+_SHORTEST_CYCLE_BUDGET = 2_000_000
 
 RiskLevel = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 _RISK_THRESHOLDS: tuple[tuple[float, RiskLevel], ...] = (
@@ -153,6 +156,62 @@ def _find_cycles(graph: DependencyGraph) -> list[list[str]]:
     return [list(cycle) for cycle in sorted(found)]
 
 
+def _shortest_cycle_through(
+    start: str, graph: DependencyGraph, members: set[str], budget: list[int]
+) -> list[str] | None:
+    """Shortest cycle through `start` inside its SCC (BFS, ties broken by sorted adjacency).
+    Decrements `budget[0]` per edge visited; gives up (None) when it runs out."""
+    if start in graph.adjacency[start]:
+        return [start]
+    parent: dict[str, str] = {start: start}
+    queue: deque[str] = deque([start])
+    while queue:
+        node = queue.popleft()
+        for nxt in graph.adjacency[node]:
+            budget[0] -= 1
+            if budget[0] < 0:
+                return None
+            if nxt == start:
+                path = [node]
+                while path[-1] != start:
+                    path.append(parent[path[-1]])
+                return path[::-1]
+            if nxt in members and nxt not in parent:
+                parent[nxt] = node
+                queue.append(nxt)
+    return None
+
+
+def _short_cycles(
+    graph: DependencyGraph, sccs: list[list[str]], limit: int
+) -> set[tuple[str, ...]]:
+    """Round-robin over SCCs (largest first): the shortest cycle through each SCC's
+    best-connected files, so every cycle group is represented (up to `limit` groups) and the
+    reported cycles are the easiest to break."""
+    budget = [_SHORTEST_CYCLE_BUDGET]
+    orders: list[list[str]] = []
+    member_sets: list[set[str]] = []
+    for comp in sorted(sccs, key=lambda c: (-len(c), c[0])):
+        members = set(comp)
+        degree = {
+            n: sum(1 for t in graph.adjacency[n] if t in members)
+            + sum(1 for s in graph.reverse_adjacency[n] if s in members)
+            for n in comp
+        }
+        orders.append(sorted(comp, key=lambda n: (-degree[n], n)))
+        member_sets.append(members)
+    found: set[tuple[str, ...]] = set()
+    for round_index in range(max((len(o) for o in orders), default=0)):
+        for order, members in zip(orders, member_sets, strict=True):
+            if len(found) >= limit or budget[0] <= 0:
+                return found
+            if round_index < len(order):
+                cycle = _shortest_cycle_through(order[round_index], graph, members, budget)
+                if cycle is not None:
+                    found.add(_canonical_cycle(cycle))
+    return found
+
+
 def _tarjan_scc(graph: DependencyGraph) -> list[list[str]]:
     """Iterative Tarjan's algorithm. Returns every SCC as a sorted member list."""
     index: dict[str, int] = {}
@@ -198,10 +257,13 @@ def _tarjan_scc(graph: DependencyGraph) -> list[list[str]]:
 
 
 def detect_cycles(graph: DependencyGraph) -> CycleReport:
-    """Iterative 3-color DFS (UNVISITED/VISITING/VISITED) records back edges and the concrete
-    cycle from the explicit stack; Tarjan SCC marks every node/edge that lies on any cycle.
+    """Tarjan SCC marks every node/edge that lies on any cycle. Concrete cycles come from two
+    passes: the shortest cycle through the best-connected files of every SCC (round-robin, so
+    each cycle group appears even when the cap is hit), then back-edge cycles from an iterative
+    3-color DFS (UNVISITED/VISITING/VISITED) fill any room left.
 
-    `cycles` holds at most MAX_REPORTED_CYCLES canonical cycles (smallest node first, sorted).
+    `cycles` holds at most MAX_REPORTED_CYCLES canonical cycles (smallest node first, sorted);
+    when trimming, shortest-pass cycles are kept first, then the shortest DFS cycles.
     SCC ids are 0..k-1 ordered by each component's smallest member path.
     """
     self_loops = {n for n in graph.nodes if n in graph.adjacency[n]}
@@ -217,8 +279,14 @@ def detect_cycles(graph: DependencyGraph) -> CycleReport:
         for target in targets
         if scc_id.get(target) == scc_id[source]
     }
+    short = _short_cycles(graph, nontrivial, MAX_REPORTED_CYCLES)
+    extra = sorted(
+        (c for c in map(tuple, _find_cycles(graph)) if c not in short),
+        key=lambda c: (len(c), c),
+    )
+    chosen = short | set(extra[: max(MAX_REPORTED_CYCLES - len(short), 0)])
     return CycleReport(
-        cycles=_find_cycles(graph),
+        cycles=[list(c) for c in sorted(chosen)],
         circular_edges=circular_edges,
         circular_nodes=set(scc_id),
         scc_id_by_node=dict(sorted(scc_id.items())),

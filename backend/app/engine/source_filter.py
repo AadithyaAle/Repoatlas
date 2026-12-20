@@ -1,6 +1,7 @@
 """Pure path filters shared by every ingestion path (GitHub tarball, local working tree)."""
 
 import posixpath
+import re
 
 from app.engine.ast_parser import SUPPORTED_EXTENSIONS
 
@@ -31,9 +32,25 @@ def in_skipped_dir(path: str) -> bool:
 
 
 def is_config(path: str) -> bool:
-    """tsconfig*.json / jsconfig.json, used for alias resolution."""
+    """tsconfig*.json / jsconfig.json (alias resolution) and package.json (monorepo workspace
+    packages, so `@scope/pkg` imports resolve to the package's sources)."""
     base = posixpath.basename(path)
-    return base == "jsconfig.json" or (base.startswith("tsconfig") and base.endswith(".json"))
+    return base in {"jsconfig.json", "package.json"} or (
+        base.startswith("tsconfig") and base.endswith(".json")
+    )
+
+
+_TEST_DIR_RE = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|specs|e2e|testing)/", re.I)
+_TEST_FILE_RE = re.compile(
+    r"(^|/)(test_[^/]*\.py|[^/]*_test\.py|conftest\.py|[^/]*\.(test|spec)\.[cm]?[jt]sx?"
+    r"|[^/]*_(unit)?tests?\.(c|cc|cpp|cxx)|tests?_[^/]*\.(c|cc|cpp|cxx))$",
+    re.I,
+)
+
+
+def is_test_path(path: str) -> bool:
+    """Heuristic: a test / fixture file (mirrors the frontend's `isTestPath`)."""
+    return bool(_TEST_DIR_RE.search(path) or _TEST_FILE_RE.search(path))
 
 
 def is_source(path: str) -> bool:

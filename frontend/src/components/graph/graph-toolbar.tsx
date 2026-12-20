@@ -166,6 +166,7 @@ export function GraphToolbar({
           <CyclesDialog
             cycles={graph.cycles}
             circularFileCount={index.circularCount}
+            cycleGroupSizes={index.cycleGroupSizes}
             onNavigate={onNavigate}
             isolated={filters.cyclesOnly}
             onIsolateChange={(cyclesOnly) => update({ cyclesOnly })}

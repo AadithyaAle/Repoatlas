@@ -450,3 +450,80 @@ def test_python_external_detection() -> None:
     assert not is_external("app.missing", PY, config)
     assert not is_external(".missing", PY, config)
     assert not is_external("..", PY, config)
+
+
+# --- workspace packages -----------------------------------------------------------------------
+
+MONOREPO = {
+    "packages/core/src/index.ts",
+    "packages/core/src/tools/shell.ts",
+    "packages/cli/src/app.ts",
+    "packages/devtools/src/index.ts",
+    "packages/utils/index.ts",
+}
+MANIFESTS = {
+    "package.json": json.dumps({"name": "root", "workspaces": ["packages/*"]}),
+    "packages/core/package.json": json.dumps({"name": "@acme/core", "main": "dist/index.js"}),
+    "packages/devtools/package.json": json.dumps(
+        {"name": "@acme/devtools", "exports": {".": {"types": "./dist/src/index.d.ts"}}}
+    ),
+    "packages/utils/package.json": json.dumps({"name": "utils", "main": "./build/index.js"}),
+}
+
+
+@pytest.mark.parametrize(
+    ("specifier", "expected"),
+    [
+        ("@acme/core", "packages/core/src/index.ts"),
+        ("@acme/core/tools/shell.js", "packages/core/src/tools/shell.ts"),
+        ("@acme/devtools", "packages/devtools/src/index.ts"),
+        ("utils", "packages/utils/index.ts"),
+        ("@acme/missing", None),
+    ],
+)
+def test_workspace_packages_resolve_to_sources(specifier: str, expected: str | None) -> None:
+    assert _resolve("packages/cli/src/app.ts", specifier, MONOREPO, MANIFESTS) == expected
+
+
+def test_workspace_packages_are_internal_but_npm_packages_stay_external() -> None:
+    config = build_resolver_config(MONOREPO, MANIFESTS)
+    assert not is_external("@acme/core", TS, config)
+    assert is_external("react", TS, config)
+    assert is_external("@other/core", TS, config)
+
+
+# --- C / C++ includes -------------------------------------------------------------------------
+
+C_TREE = {
+    "src/server.c",
+    "src/server.h",
+    "src/net/conn.c",
+    "include/mylib/api.h",
+    "deps/lua/src/lua.h",
+    "deps/other/lua.h",
+    "third/util.h",
+}
+
+
+@pytest.mark.parametrize(
+    ("from_path", "specifier", "expected"),
+    [
+        ("src/server.c", "server.h", "src/server.h"),  # next to the includer
+        ("src/net/conn.c", "../server.h", "src/server.h"),  # relative
+        ("src/server.c", "mylib/api.h", "include/mylib/api.h"),  # -I include/ by suffix
+        ("src/server.c", "<mylib/api.h>", "include/mylib/api.h"),
+        ("deps/lua/src/lapi.c", "lua.h", "deps/lua/src/lua.h"),  # closest directory wins
+        ("src/server.c", "<stdio.h>", None),
+        ("src/server.c", "<vector>", None),
+    ],
+)
+def test_c_include_resolution(from_path: str, specifier: str, expected: str | None) -> None:
+    paths = C_TREE | {from_path}
+    assert _resolve(from_path, specifier, paths, language=Language.C) == expected
+
+
+def test_c_unresolved_includes_are_external_unless_relative() -> None:
+    config = build_resolver_config(C_TREE, {})
+    assert is_external("<stdio.h>", Language.C, config)
+    assert is_external("openssl/ssl.h", Language.CPP, config)
+    assert not is_external("../missing.h", Language.C, config)

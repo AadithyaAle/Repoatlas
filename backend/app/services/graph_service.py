@@ -67,6 +67,9 @@ async def load_graph(db: AsyncSession, analysis_id: uuid.UUID) -> DependencyGrap
 def invalidate(analysis_id: uuid.UUID) -> None:
     """Call when an analysis is reset/re-run (force)."""
     _cache.pop(analysis_id, None)
+    from app.services.analysis_query_service import invalidate_graph  # avoid an import cycle
+
+    invalidate_graph(analysis_id)
 
 
 async def get_file_node(db: AsyncSession, analysis_id: uuid.UUID, path: str) -> FileNode:

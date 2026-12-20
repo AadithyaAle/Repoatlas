@@ -26,7 +26,7 @@ import httpx
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.log_safety import log_value
-from app.engine.source_filter import in_skipped_dir, is_config, is_source
+from app.engine.source_filter import in_skipped_dir, is_config, is_source, is_test_path
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class RepoRef:
 @dataclass(slots=True)
 class Snapshot:
     sources: dict[str, str]  # repo-relative path -> utf-8 text (supported extensions, capped)
-    config_files: dict[str, str]  # tsconfig*.json / jsconfig.json
+    config_files: dict[str, str]  # tsconfig*.json / jsconfig.json / package.json
     total_source_files: int  # before cap
     truncated: bool
     skipped_files: list[str] = field(default_factory=list)  # binary / oversize / non-utf8
@@ -76,12 +76,15 @@ def _safe_relpath(member_name: str) -> str | None:
     return "/".join(parts[1:])
 
 
-def _priority(path: str) -> tuple[int, int, str]:
+def _priority(path: str) -> tuple[int, int, int, str]:
+    """Selection order when a repo has more than `max_files` sources: application code before
+    tests (a 1,500-file graph of a big monorepo should show the product, not its test suite),
+    then preferred roots, then shallow paths."""
     parts = path.split("/")
     preferred = (len(parts) > 1 and parts[0] in _PRIORITY_ROOTS) or (
         len(parts) > 3 and parts[0] == "packages" and parts[2] == "src"
     )
-    return (0 if preferred else 1, len(parts), path)
+    return (1 if is_test_path(path) else 0, 0 if preferred else 1, len(parts), path)
 
 
 def _decode(raw: bytes) -> str | None:

@@ -30,6 +30,8 @@ export const LANGUAGE_META: Record<Language, { label: string; color: string }> =
   python: { label: "Python", color: "#3572A5" },
   javascript: { label: "JavaScript", color: "#f1e05a" },
   typescript: { label: "TypeScript", color: "#3178c6" },
+  c: { label: "C", color: "#8a8f98" },
+  cpp: { label: "C++", color: "#f34b7d" },
 };
 
 export const RISK_META: Record<

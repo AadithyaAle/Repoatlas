@@ -1,6 +1,7 @@
 """Multi-language import/export extraction.
 
-Python files are parsed with the stdlib `ast` module; JS/JSX/TS/TSX with tree-sitter.
+Python files are parsed with the stdlib `ast` module; JS/JSX/TS/TSX and C/C++ with tree-sitter
+(C/C++ extraction lives in `c_parser`).
 A syntax error in one file must never abort an analysis: return a `ParsedFile` with
 `parse_warning` set and whatever could be recovered.
 
@@ -14,10 +15,13 @@ import re
 import threading
 
 import tree_sitter
+import tree_sitter_c
+import tree_sitter_cpp
 import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Node, Parser
 
+from app.engine.c_parser import C_EXTENSIONS, looks_like_cpp, parse_c_family
 from app.engine.types import ImportKind, ImportRef, Language, ParsedFile
 
 SUPPORTED_EXTENSIONS: dict[str, Language] = {
@@ -30,12 +34,15 @@ SUPPORTED_EXTENSIONS: dict[str, Language] = {
     ".tsx": Language.TYPESCRIPT,
     ".mts": Language.TYPESCRIPT,
     ".cts": Language.TYPESCRIPT,
+    **C_EXTENSIONS,
 }
 
 _LANGUAGES: dict[str, tree_sitter.Language] = {
     "javascript": tree_sitter.Language(tree_sitter_javascript.language()),
     "typescript": tree_sitter.Language(tree_sitter_typescript.language_typescript()),
     "tsx": tree_sitter.Language(tree_sitter_typescript.language_tsx()),
+    "c": tree_sitter.Language(tree_sitter_c.language()),
+    "cpp": tree_sitter.Language(tree_sitter_cpp.language()),
 }
 # Parsers are stateful and not thread-safe; analyses run in worker threads concurrently
 # (background worker + inline drift sync), so each thread gets its own parser set.
@@ -81,9 +88,13 @@ def parse_file(path: str, source: str) -> ParsedFile:
     language = detect_language(path)
     if language is None:
         raise ValueError(f"Unsupported file type: {path}")
+    if language is Language.C and _extension(path) == ".h" and looks_like_cpp(source):
+        language = Language.CPP
     parsed = ParsedFile(path=path, language=language, loc=count_lines(source))
     if language is Language.PYTHON:
         _parse_python(source, parsed)
+    elif language in (Language.C, Language.CPP):
+        _parse_c(source, language, parsed)
     else:
         _parse_js(source, _GRAMMAR_BY_EXTENSION[_extension(path)], parsed)
     return parsed
@@ -283,6 +294,17 @@ def _first_error(root: Node) -> Node | None:
             return node
         stack.extend(reversed([c for c in node.children if c.has_error or c.is_missing]))
     return None
+
+
+def _parse_c(source: str, language: Language, parsed: ParsedFile) -> None:
+    grammar = "c" if language is Language.C else "cpp"
+    tree = _parser(grammar).parse(source.encode("utf-8", errors="surrogatepass"))
+    root = tree.root_node
+    error = _first_error(root) if root.has_error else None
+    if error is not None:
+        detail = f"missing {error.type}" if error.is_missing else "unexpected token"
+        parsed.parse_warning = f"Syntax error line {_line(error)}: {detail}"
+    parse_c_family(root, parsed)
 
 
 def _parse_js(source: str, grammar: str, parsed: ParsedFile) -> None:
