@@ -22,6 +22,7 @@
   <a class="brand" href="index.html"><img src="assets/img/logo.svg" alt="" width="30" height="30"><span>RepoAtlas</span><span class="brand-sub">Docs</span></a>
   <nav class="top-nav" aria-label="Primary">
     <a href="getting-started.html">Guide</a>
+    <a href="mcp.html">MCP</a>
     <a href="architecture.html">Architecture</a>
     <a href="workflows.html">Workflows</a>
     <a href="algorithms.html">Algorithms</a>
@@ -51,6 +52,7 @@
       <ul>
         <li><a href="index.html" aria-current="page">Overview</a></li>
         <li><a href="getting-started.html">Getting started</a></li>
+        <li><a href="mcp.html">MCP for agents</a></li>
       </ul>
       <h2>Concepts</h2>
       <ul>
@@ -175,6 +177,11 @@
         <div class="card"><h3>OSS maintainers</h3><p>Publish a guided tour of your architecture and keep it correct as contributors refactor — the sync report tells you exactly which steps need attention.</p></div>
         <div class="card"><h3>Team leads</h3><p>Spot god modules, circular imports and risky files before a change ships; follow trainee progress and first-try checkpoint accuracy on the dashboard.</p></div>
         <div class="card"><h3>New developers &amp; students</h3><p>Start from entry points and the most central files, walk an ordered tour with checkpoints, and see what breaks if you touch something.</p></div>
+      </div>
+
+      <div class="callout tip">
+        <span class="callout-title">New: RepoAtlas for coding agents (MCP)</span>
+        <p>Claude Code, Cursor, VS Code, Codex and other agents can query the same engine over MCP on your local checkout: a repository overview, file context, blast radius, tests to run and a <code>check_change</code> gate after edits. A size-capped <code>.repoatlas/MAP.md</code> lets agents skip tool calls entirely. <a href="mcp.html">Set it up from the docs in two minutes →</a></p>
       </div>
 
       <h2 id="workflows">The four workflows</h2>
@@ -305,6 +312,7 @@
       <h2 id="quick-links">Quick links</h2>
       <div class="cards">
         <a class="card" href="getting-started.html"><h3>Getting started</h3><p>A step-by-step walkthrough of the app, from pasting a URL to reading the sync report.</p></a>
+        <a class="card" href="mcp.html"><h3>MCP for agents</h3><p>Connect your coding agent with a configuration builder, then cut its token use with the codebase map.</p></a>
         <a class="card" href="architecture.html"><h3>Architecture</h3><p>System diagram, data model, request lifecycle and the trade-offs behind them.</p></a>
         <a class="card" href="algorithms.html"><h3>Algorithms</h3><p>Interactive, step-by-step illustrations of BFS, DFS, Tarjan, PageRank and the drift matcher.</p></a>
         <a class="card" href="api.html"><h3>API reference</h3><p>Every endpoint, schema and error code, rendered from the live OpenAPI document.</p></a>

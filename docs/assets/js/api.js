@@ -331,9 +331,13 @@
   }
 
   function openFromHash() {
-    var id = decodeURIComponent((location.hash || "").slice(1));
+    var id;
+    try { id = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { return; } // malformed %-escape
     if (!id) return;
-    var el = document.getElementById(id) || document.querySelector('[data-operation-id="' + id.replace(/"/g, "") + '"]');
+    var el = document.getElementById(id);
+    if (!el) {
+      try { el = document.querySelector('[data-operation-id="' + id.replace(/["\\]/g, "") + '"]'); } catch (e) { el = null; }
+    }
     if (el && el.tagName === "DETAILS") {
       el.hidden = false;
       el.open = true;

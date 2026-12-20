@@ -8,12 +8,13 @@ analysed code is parsed, never executed. Every path a caller supplies goes throu
 import os
 import posixpath
 import re
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.engine.pipeline import analyze_sources
-from app.engine.source_filter import in_skipped_dir, is_config, is_source
+from app.engine.source_filter import SKIP_DIRS, in_skipped_dir, is_config, is_source
 from app.engine.types import AnalysisResult
 
 DEFAULT_MAX_FILES = 5000
@@ -159,7 +160,9 @@ class Workspace:
         """Files that differ between `base_sha` and the working tree, untracked included."""
         diff = self._git("diff", "--name-only", "-z", "--no-renames", base_sha, "--")
         untracked = self._git("ls-files", "-z", "--others", "--exclude-standard")
-        names = {n for n in (diff + untracked).decode("utf-8", "replace").split("\0") if n}
+        raw = (diff + untracked).decode("utf-8", "replace").split("\0")
+        # The generated codebase map is RepoAtlas's own output, not a change to review.
+        names = {n for n in raw if n and not n.startswith(".repoatlas/")}
         return sorted(names)
 
     # ----------------------------------------------------------------- files
@@ -170,7 +173,11 @@ class Workspace:
         paths: list[str] = []
         for dirpath, dirnames, filenames in os.walk(self.root):
             rel_dir = Path(dirpath).relative_to(self.root).as_posix()
-            dirnames[:] = [d for d in dirnames if not d.startswith(".") or d == ".github"]
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if (not d.startswith(".") or d == ".github") and d not in SKIP_DIRS
+            ]
             for name in filenames:
                 paths.append(name if rel_dir == "." else f"{rel_dir}/{name}")
         return sorted(paths)
@@ -194,9 +201,14 @@ class Workspace:
         signature: list[tuple[str, int, int]] = []
         for path in selected + configs:
             try:
-                st = (self.root / path).stat()
+                # lstat, not stat: a committed symlink could point at a file outside the repo
+                # (an SSH key renamed *.py) and leak it into the agent's context; a FIFO would
+                # block read_bytes forever. Only plain files are indexed.
+                st = (self.root / path).lstat()
             except OSError:
                 continue  # deleted but still in the git index
+            if not stat.S_ISREG(st.st_mode):
+                continue
             signature.append((path, st.st_mtime_ns, st.st_size))
         key = tuple(signature)
         if self._index is not None and key == self._signature:
@@ -243,7 +255,9 @@ class Workspace:
         files: dict[str, bytes] = {}
         pos = 0
         for path in paths:
-            eol = data.index(b"\n", pos)
+            eol = data.find(b"\n", pos)
+            if eol < 0:
+                raise WorkspaceError("git cat-file returned truncated output")
             header = data[pos:eol].split()
             pos = eol + 1
             if len(header) < 3 or header[1] != b"blob":

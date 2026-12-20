@@ -195,7 +195,9 @@ claude mcp add repoatlas -- uv run --directory /abs/path/Repoatlas/backend --ext
   python -m app.mcp_server --root /abs/path/to/your-repo
 ```
 
-Other clients take the same command in their MCP config (`command: "uv"`, `args: [...]`).
+Other clients take the same command in their MCP config (`command: "uv"`, `args: [...]`). The
+[MCP page of the docs](https://aadithyaale.github.io/Repoatlas/mcp.html) builds the exact config for
+Claude Code, Claude Desktop, Cursor, VS Code, Windsurf and Codex from your paths.
 
 | Tool | Use it |
 |---|---|
@@ -205,9 +207,21 @@ Other clients take the same command in their MCP config (`command: "uv"`, `args:
 | `blast_radius` | files impacted by changing a set of paths, by depth, plus tests to run |
 | `find_tests_for` | tests that cover a set of paths |
 | `check_change` | after editing: diff against a git ref, `pass` / `warn` / `fail` with reasons |
+| `codebase_map` | status of `.repoatlas/MAP.md`; `write: true` refreshes it when the server runs with `--allow-map-write` |
 
-Also provided: resources `repoatlas://guide` and `repoatlas://overview`, and prompts `onboard` and
-`safe_change`. Lists are capped by `limit` and a capped list reports `<key>_more`.
+Also provided: resources `repoatlas://guide`, `repoatlas://overview` and `repoatlas://map`, and prompts
+`onboard` and `safe_change`. Lists are capped by `limit` and a capped list reports `<key>_more`.
+
+**Codebase map.** So agents need not call tools every session, RepoAtlas can write one overview file,
+`.repoatlas/MAP.md` (at most 6 KB, only rewritten when the import graph changes, never over a file it
+did not write). It is the only file RepoAtlas ever writes, and only on request:
+
+```bash
+uv run --directory /abs/path/Repoatlas/backend python -m app.mcp_server --root /abs/path/to/your-repo --write-map
+```
+
+This needs no MCP SDK, so it is also the fallback for agents without MCP support: point them at the
+file from `CLAUDE.md` or `AGENTS.md`.
 
 ## Environment variables
 

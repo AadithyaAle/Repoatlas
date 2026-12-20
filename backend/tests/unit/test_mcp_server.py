@@ -1,6 +1,7 @@
 """MCP server: workspace safety, compact queries and the git-based change check."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -8,7 +9,8 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
-from app.mcp_server import queries
+from app.mcp_server import agent_map, queries
+from app.mcp_server.cli import main as cli_main
 from app.mcp_server.server import build_server
 from app.mcp_server.workspace import Workspace, WorkspaceError
 
@@ -155,6 +157,7 @@ async def test_server_tools_end_to_end(repo: Path) -> None:
             "find_tests_for",
             "find_symbol",
             "check_change",
+            "codebase_map",
         }
         result = await client.call_tool("repo_overview", {})
         overview = json.loads(result.content[0].text)  # type: ignore[union-attr]
@@ -163,3 +166,74 @@ async def test_server_tools_end_to_end(repo: Path) -> None:
 
         bad = await client.call_tool("get_file_context", {"path": "../secret"})
         assert bad.is_error
+
+
+def test_index_skips_symlinks_and_special_files(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "secret.py"
+    outside.write_text("def leaked_secret_symbol():\n    pass\n")
+    (repo / "pkg/evil.py").symlink_to(outside)
+    os.mkfifo(repo / "pkg/fifo.py")
+    index = Workspace(repo).index()  # must not block on the FIFO
+    assert "pkg/evil.py" not in index.result.files
+    assert "pkg/fifo.py" not in index.result.files
+
+
+def test_map_write_is_limited_and_fresh(repo: Path) -> None:
+    ws = Workspace(repo)
+    assert agent_map.status(ws, ws.index())["status"] == "missing"
+    first = agent_map.write(ws, ws.index(), ws.head())
+    assert first["written"] and first["bytes"] <= agent_map.MAX_MAP_BYTES
+    text = (repo / agent_map.MAP_PATH).read_text()
+    assert text.startswith("<!-- repoatlas-map v1") and "pkg/core.py" in text
+    assert sorted(p.name for p in (repo / ".repoatlas").iterdir()) == ["MAP.md"]  # one file
+    assert agent_map.write(ws, ws.index(), ws.head())["written"] is False  # fresh -> skipped
+    assert ws.changed_files(ws.head() or "HEAD") == []  # the map is not a change
+    (repo / "pkg/extra.py").write_text("from pkg.core import Store\n")
+    assert agent_map.status(ws, ws.index())["status"] == "stale"
+
+
+def test_map_never_overwrites_foreign_or_symlinked_files(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    ws = Workspace(repo)
+    (repo / ".repoatlas").mkdir()
+    (repo / agent_map.MAP_PATH).write_text("# my own notes\n")
+    with pytest.raises(WorkspaceError):
+        agent_map.write(ws, ws.index(), ws.head())
+    assert (repo / agent_map.MAP_PATH).read_text() == "# my own notes\n"
+    (repo / agent_map.MAP_PATH).unlink()
+    target = tmp_path_factory.mktemp("elsewhere") / "x.md"
+    (repo / agent_map.MAP_PATH).symlink_to(target)
+    with pytest.raises(WorkspaceError):
+        agent_map.write(ws, ws.index(), ws.head())
+    assert not target.exists()
+
+
+def test_map_names_cannot_inject_markdown(tmp_path: Path) -> None:
+    assert agent_map._md("a`b\n-->c") == "a'b --c"
+
+
+def test_cli_write_map(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cli_main(["--root", str(repo), "--write-map"])
+    assert json.loads(capsys.readouterr().out)["written"] is True
+    with pytest.raises(SystemExit):
+        cli_main(["--root", str(repo / "missing")])
+
+
+async def test_codebase_map_tool_respects_write_flag(repo: Path) -> None:
+    async with Client(build_server(Workspace(repo))) as client:
+        out = json.loads(
+            (await client.call_tool("codebase_map", {"write": True})).content[0].text  # type: ignore[union-attr]
+        )
+        assert out["written"] is False and not (repo / agent_map.MAP_PATH).exists()
+    async with Client(build_server(Workspace(repo), allow_map_write=True)) as client:
+        out = json.loads(
+            (await client.call_tool("codebase_map", {"write": True})).content[0].text  # type: ignore[union-attr]
+        )
+        assert out["written"] is True
+        overview = json.loads(
+            (await client.call_tool("repo_overview", {})).content[0].text  # type: ignore[union-attr]
+        )
+        assert overview["map"]["status"] == "fresh"
