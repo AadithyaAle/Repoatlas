@@ -29,6 +29,10 @@ MAP_FILE = "MAP.md"
 MAP_PATH = f"{MAP_DIR}/{MAP_FILE}"
 MAX_MAP_BYTES = 6_000
 _MARKER = "<!-- repoatlas-map v1"
+_TOOLS_RULE = (
+    "- Use the RepoAtlas MCP tools only for what this map lacks: get_file_context "
+    "before editing a core file, check_change after editing."
+)
 _HEADER = re.compile(r"^<!-- repoatlas-map v1 fingerprint=([0-9a-f]{16}) ")
 
 
@@ -102,8 +106,7 @@ def render(index: Index, head: str | None) -> str:
             "",
             "## Working rules",
             "- Copy the pattern of a neighbouring file with the same role.",
-            "- Use the RepoAtlas MCP tools only for what this map lacks: get_file_context "
-            "before editing a core file, check_change after editing.",
+            _TOOLS_RULE,
         ]
     )
     out: list[str] = []
@@ -153,7 +156,7 @@ def write(ws: Workspace, index: Index, head: str | None, *, force: bool = False)
     try:
         st = folder.lstat()
     except FileNotFoundError:
-        folder.mkdir(mode=0o755)
+        folder.mkdir()
         st = folder.lstat()
     if not stat.S_ISDIR(st.st_mode):
         raise WorkspaceError(f"{MAP_DIR} exists and is not a plain folder; refusing to write")
@@ -169,7 +172,6 @@ def write(ws: Workspace, index: Index, head: str | None, *, force: bool = False)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-        os.chmod(tmp, 0o644)
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

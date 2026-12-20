@@ -188,7 +188,8 @@ def test_map_write_is_limited_and_fresh(repo: Path) -> None:
     text = (repo / agent_map.MAP_PATH).read_text()
     assert text.startswith("<!-- repoatlas-map v1") and "pkg/core.py" in text
     assert sorted(p.name for p in (repo / ".repoatlas").iterdir()) == ["MAP.md"]  # one file
-    assert agent_map.write(ws, ws.index(), ws.head())["written"] is False  # fresh -> skipped
+    second = agent_map.write(ws, ws.index(), ws.head())
+    assert second["written"] is False  # fresh -> skipped
     assert ws.changed_files(ws.head() or "HEAD") == []  # the map is not a change
     (repo / "pkg/extra.py").write_text("from pkg.core import Store\n")
     assert agent_map.status(ws, ws.index())["status"] == "stale"

@@ -179,10 +179,3 @@ def build_server(ws: Workspace, *, allow_map_write: bool = False) -> MCPServer:
         )
 
     return server
-
-
-def main(argv: list[str] | None = None) -> None:
-    """Kept for backwards compatibility; see `app.mcp_server.cli`."""
-    from app.mcp_server.cli import main as cli_main
-
-    cli_main(argv)
