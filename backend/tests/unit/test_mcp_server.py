@@ -1,0 +1,165 @@
+"""MCP server: workspace safety, compact queries and the git-based change check."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from mcp import Client
+
+from app.mcp_server import queries
+from app.mcp_server.server import build_server
+from app.mcp_server.workspace import Workspace, WorkspaceError
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+
+FILES = {
+    "pkg/__init__.py": "",
+    "pkg/core.py": "def helper():\n    return 1\n\n\nclass Store:\n    pass\n",
+    "pkg/service.py": "from pkg.core import helper\n\n\ndef run():\n    return helper()\n",
+    "pkg/api.py": "from pkg.service import run\n",
+    "main.py": "from pkg.api import run\n",
+    "tests/test_core.py": "from pkg.core import helper\n",
+    "web/src/util.ts": "export const add = (a: number, b: number) => a + b;\n",
+    "web/src/app.ts": "import { add } from './util';\nexport default add(1, 2);\n",
+    "node_modules/lib/index.js": "module.exports = 1;\n",
+    "README.md": "# demo\n",
+}
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    for rel, content in FILES.items():
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    (tmp_path / ".gitignore").write_text("node_modules/\n")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    return tmp_path
+
+
+def test_resolve_rejects_escapes(repo: Path) -> None:
+    ws = Workspace(repo)
+    assert ws.resolve("./pkg/core.py") == "pkg/core.py"
+    assert ws.resolve(str(repo / "main.py")) == "main.py"
+    for bad in ("../etc/passwd", "pkg/../../x", "/etc/passwd", "", "."):
+        with pytest.raises(WorkspaceError):
+            ws.resolve(bad)
+
+
+def test_resolve_rejects_symlink_escape(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    (repo / "link").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(WorkspaceError):
+        Workspace(repo).resolve("link/secret.py")
+
+
+def test_invalid_ref_is_refused(repo: Path) -> None:
+    ws = Workspace(repo)
+    for bad in ("--output=/tmp/x", "-p", "a b", ""):
+        with pytest.raises(WorkspaceError):
+            ws.resolve_ref(bad)
+
+
+def test_index_skips_ignored_dirs_and_caches(repo: Path) -> None:
+    ws = Workspace(repo)
+    first = ws.index()
+    assert "node_modules/lib/index.js" not in first.result.files
+    assert "web/src/app.ts" in first.result.files
+    assert ws.index() is first  # nothing changed -> cached
+    (repo / "pkg/extra.py").write_text("from pkg.core import Store\n")
+    assert "pkg/extra.py" in ws.index().result.files  # untracked files are indexed
+
+
+def test_index_without_git(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("import b\n")
+    (tmp_path / "b.py").write_text("")
+    ws = Workspace(tmp_path)
+    assert not ws.is_git
+    assert ws.head() is None
+    assert set(ws.index().result.files) == {"a.py", "b.py"}
+
+
+def test_file_context_and_tests(repo: Path) -> None:
+    ws = Workspace(repo)
+    ctx = queries.file_context(ws.index(), ws, "pkg/core.py", limit=10)
+    assert ctx["imported_by"] == ["pkg/service.py", "tests/test_core.py"]
+    assert ctx["transitive_dependents"] == 2  # api.py, main.py
+    assert ctx["symbols"]["functions"] == ["helper"]
+    assert ctx["tests"] == ["tests/test_core.py"]
+
+    missing = queries.file_context(ws.index(), ws, "core.py", limit=10)
+    assert missing["did_you_mean"] == ["pkg/core.py"]
+    unsupported = queries.file_context(ws.index(), ws, "README.md", limit=10)
+    assert "not a supported source file" in unsupported["reason"]
+
+
+def test_caps_are_announced(repo: Path) -> None:
+    ws = Workspace(repo)
+    ctx = queries.file_context(ws.index(), ws, "pkg/core.py", limit=1)
+    assert ctx["imported_by"] == ["pkg/service.py"]
+    assert ctx["imported_by_more"] == 1
+
+
+def test_blast_radius_union(repo: Path) -> None:
+    out = queries.blast(Workspace(repo).index(), ["pkg/core.py", "nope.py"], limit=20)
+    assert out["by_depth"]["1"] == ["pkg/service.py", "tests/test_core.py"]
+    assert out["by_depth"]["3"] == ["main.py"]
+    assert out["tests_to_run"] == ["tests/test_core.py"]
+    assert out["not_in_graph"] == ["nope.py"]
+
+
+def test_search_symbols(repo: Path) -> None:
+    out = queries.search_symbols(Workspace(repo).index(), "help", limit=5)
+    assert out["matches"][0] == {"path": "pkg/core.py", "symbol": "helper", "kind": "function"}
+
+
+def test_check_change_pass_then_fail_on_cycle(repo: Path) -> None:
+    ws = Workspace(repo)
+    clean = queries.check_change(ws, "HEAD", limit=10)
+    assert clean["result"] == "pass"
+    assert clean["changed_files"] == []
+
+    (repo / "pkg/core.py").write_text("from pkg.api import run\n\n\ndef helper():\n    return 1\n")
+    out = queries.check_change(ws, "HEAD", limit=10)
+    assert out["result"] == "fail"
+    assert out["changed_files"] == ["pkg/core.py"]
+    assert out["new_cycles"]
+    assert "pkg/core.py -> pkg/api.py" in out["new_imports"]
+    assert out["tests_to_run"] == ["tests/test_core.py"]
+
+
+def test_check_change_flags_imports_of_deleted_files(repo: Path) -> None:
+    (repo / "web/src/util.ts").unlink()
+    out = queries.check_change(Workspace(repo), "HEAD", limit=10)
+    assert out["result"] == "fail"
+    assert out["imports_of_deleted_files"] == ["web/src/app.ts -> web/src/util.ts"]
+
+
+async def test_server_tools_end_to_end(repo: Path) -> None:
+    async with Client(build_server(Workspace(repo))) as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert names == {
+            "repo_overview",
+            "get_file_context",
+            "blast_radius",
+            "find_tests_for",
+            "find_symbol",
+            "check_change",
+        }
+        result = await client.call_tool("repo_overview", {})
+        overview = json.loads(result.content[0].text)  # type: ignore[union-attr]
+        assert overview["files"] == 8
+        assert overview["languages"] == {"python": 6, "typescript": 2}
+
+        bad = await client.call_tool("get_file_context", {"path": "../secret"})
+        assert bad.is_error

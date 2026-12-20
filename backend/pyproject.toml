@@ -23,6 +23,8 @@ dependencies = [
 
 [project.optional-dependencies]
 ai = ["google-genai>=1.0"]
+# Agent interface: `uv run --extra mcp python -m app.mcp_server --root <repo>`
+mcp = ["mcp>=2.3,<3"]
 
 [dependency-groups]
 dev = [
@@ -33,6 +35,7 @@ dev = [
   "ruff>=0.12",
   "mypy>=1.17",
   "aiosqlite>=0.21",
+  "mcp>=2.3,<3",
 ]
 
 [tool.uv]
