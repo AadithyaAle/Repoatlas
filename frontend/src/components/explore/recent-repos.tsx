@@ -1,10 +1,12 @@
 "use client";
 
-import { FileCode2, GitFork, Network, RefreshCcw, Search, Star } from "lucide-react";
+import { FileCode2, GitFork, Lock, Network, RefreshCcw, Search, Star } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 
 import { AnalysisStatusBadge } from "@/components/analysis/analysis-status-badge";
+import { useSession } from "@/components/auth/auth-provider";
+import { GitHubIcon as Github } from "@/components/icons/github-icon";
 import { EmptyState } from "@/components/common/empty-state";
 import { ErrorState } from "@/components/common/error-state";
 import { RelativeTime } from "@/components/common/relative-time";
@@ -134,19 +136,50 @@ function RepoGridSkeleton() {
 }
 
 export function RecentRepos() {
+  const { status, user, isConfigured, signInWithGitHub } = useSession();
   const [query, setQuery] = React.useState("");
   const deferredQuery = React.useDeferredValue(query.trim());
-  const repos = useRepos({ q: deferredQuery === "" ? null : deferredQuery, limit: 24 });
+  const userId = status === "signed-in" ? (user?.id ?? null) : null;
+  const repos = useRepos(userId, { q: deferredQuery === "" ? null : deferredQuery, limit: 24 });
+
+  // Each person's history is private and tied to their GitHub sign-in.
+  if (status !== "signed-in") {
+    if (status === "loading") return null;
+    return (
+      <section aria-labelledby="recent-repos-heading" className="space-y-4">
+        <h2 id="recent-repos-heading" className="text-lg font-semibold tracking-tight">
+          Your recently analyzed
+        </h2>
+        <EmptyState
+          icon={Lock}
+          title="Sign in to see your repositories"
+          description={
+            isConfigured
+              ? "Repositories you analyze while signed in with GitHub show up here. Only you can see them."
+              : "Sign-in is not configured on this deployment, so no history is kept."
+          }
+          action={
+            isConfigured ? (
+              <Button size="sm" onClick={() => void signInWithGitHub(window.location.pathname)}>
+                <Github aria-hidden />
+                Sign in with GitHub
+              </Button>
+            ) : undefined
+          }
+        />
+      </section>
+    );
+  }
 
   return (
     <section aria-labelledby="recent-repos-heading" className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 id="recent-repos-heading" className="text-lg font-semibold tracking-tight">
-            Recently analyzed
+            Your recently analyzed
           </h2>
           <p className="text-sm text-muted-foreground">
-            Public repositories other people have mapped. Analyses are cached per commit.
+            Repositories you have mapped. Only you can see this list.
           </p>
         </div>
         <div className="relative w-full sm:w-64">
@@ -170,11 +203,11 @@ export function RecentRepos() {
       ) : repos.data.length === 0 ? (
         <EmptyState
           icon={Search}
-          title={deferredQuery ? "No matching repositories" : "No repositories analyzed yet"}
+          title={deferredQuery ? "No matching repositories" : "You haven't analyzed anything yet"}
           description={
             deferredQuery
               ? "Try a different filter — or analyze it above."
-              : "Paste a GitHub URL above or pick a demo to create the first map."
+              : "Paste a GitHub URL above or pick a demo to create your first map."
           }
         />
       ) : (

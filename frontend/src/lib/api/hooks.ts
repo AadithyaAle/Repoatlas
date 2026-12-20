@@ -40,7 +40,10 @@ export const queryKeys = {
   rateLimit: () => [...queryKeys.all, "rate-limit"] as const,
   repos: {
     all: () => [...queryKeys.all, "repos"] as const,
-    list: (params: ReposListParams = {}) => [...queryKeys.repos.all(), "list", params] as const,
+    /** Per-user list: the key carries the user id so accounts never share cached results. */
+    lists: () => [...queryKeys.repos.all(), "list"] as const,
+    list: (userId: string | null, params: ReposListParams = {}) =>
+      [...queryKeys.repos.lists(), userId, params] as const,
     detail: (owner: string, name: string) =>
       [...queryKeys.repos.all(), "detail", owner, name] as const,
   },
@@ -84,21 +87,24 @@ export const rateLimitQuery = () =>
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/github/rate-limit", { signal })),
     staleTime: 30_000,
     refetchInterval: 60_000,
+    // A failing quota check (e.g. a bad server token) must not be hammered with retries.
+    retry: false,
   });
 
 export function useRateLimit(options: QueryToggle = {}) {
   return useQuery({ ...rateLimitQuery(), enabled: options.enabled ?? true });
 }
 
-export const reposQuery = (params: ReposListParams = {}) =>
+/** The signed-in user's recently analyzed repositories (the endpoint requires sign-in). */
+export const reposQuery = (userId: string | null, params: ReposListParams = {}) =>
   queryOptions({
-    queryKey: queryKeys.repos.list(params),
+    queryKey: queryKeys.repos.list(userId, params),
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/repos", { params: { query: params }, signal })),
     placeholderData: keepPreviousData,
   });
 
-export function useRepos(params: ReposListParams = {}) {
-  return useQuery(reposQuery(params));
+export function useRepos(userId: string | null, params: ReposListParams = {}) {
+  return useQuery({ ...reposQuery(userId, params), enabled: userId !== null });
 }
 
 export const repoQuery = (owner: string, name: string) =>

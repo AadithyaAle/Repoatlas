@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Analysis, Repository, Tour, TourVisibility
+from app.db.models import Analysis, Repository, Tour, TourVisibility, UserRepository
 from app.schemas.atlas import RepositorySummaryOut
 from app.services import serializers
 
@@ -70,16 +70,19 @@ async def _summaries(db: AsyncSession, stmt: RepoRows) -> list[RepositorySummary
 
 
 async def list_repositories(
-    db: AsyncSession, *, q: str | None = None, limit: int = 20
+    db: AsyncSession, *, user_id: uuid.UUID, q: str | None = None, limit: int = 20
 ) -> list[RepositorySummaryOut]:
-    """Repositories by most recent analysis (newest first), optionally filtered by a
-    case-insensitive substring of "owner/name"."""
-    stmt = _base_query()
+    """Repositories the user asked to analyze, most recently requested first, optionally
+    filtered by a case-insensitive substring of "owner/name"."""
+    stmt = _base_query().join(
+        UserRepository,
+        (UserRepository.repository_id == Repository.id) & (UserRepository.user_id == user_id),
+    )
     if q and q.strip():
         pattern = f"%{_escape_like(q.strip())}%"
         stmt = stmt.where((Repository.owner + "/" + Repository.name).ilike(pattern, escape="\\"))
     stmt = stmt.order_by(
-        Analysis.created_at.desc().nulls_last(), Repository.owner, Repository.name
+        UserRepository.last_requested_at.desc(), Repository.owner, Repository.name
     ).limit(limit)
     return await _summaries(db, stmt)
 

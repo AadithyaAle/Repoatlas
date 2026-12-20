@@ -164,7 +164,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recently analyzed repositories */
+        /** Repositories the signed-in user has analyzed (requires sign-in) */
         get: operations["list_repos_api_v1_repos_get"];
         put?: never;
         post?: never;

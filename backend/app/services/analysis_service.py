@@ -22,7 +22,14 @@ from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.log_safety import log_value
 from app.db.base import utcnow
-from app.db.models import Analysis, AnalysisStatus, EdgeRow, FileNode, Repository
+from app.db.models import (
+    Analysis,
+    AnalysisStatus,
+    EdgeRow,
+    FileNode,
+    Repository,
+    UserRepository,
+)
 from app.engine.pipeline import analyze_sources
 from app.engine.types import AnalysisResult, FileRole
 from app.schemas.atlas import parse_repo_url
@@ -112,6 +119,22 @@ async def _claim_or_create(
         .execution_options(populate_existing=True)
     )
     return (await db.execute(stmt)).scalar_one(), inserted is not None
+
+
+async def _remember_for_user(
+    db: AsyncSession, user_id: uuid.UUID, repository_id: uuid.UUID
+) -> None:
+    """Add the repository to the user's "recently analyzed" list (or bump it to the top)."""
+    now = utcnow()
+    stmt = pg_insert(UserRepository).values(
+        user_id=user_id, repository_id=repository_id, last_requested_at=now
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[UserRepository.user_id, UserRepository.repository_id],
+            set_={"last_requested_at": now},
+        )
+    )
 
 
 async def _delete_results(db: AsyncSession, analysis_id: uuid.UUID) -> None:
@@ -274,6 +297,8 @@ async def enqueue_analysis(
     ):
         await _reset(db, a, ref.branch, user_id)
         logger.info("analysis %s reset for re-run (force=%s)", a.id, log_value(force))
+    if user_id is not None:
+        await _remember_for_user(db, user_id, repository_id)
     await db.commit()
     loaded = await _load(db, a.id)
     assert loaded is not None

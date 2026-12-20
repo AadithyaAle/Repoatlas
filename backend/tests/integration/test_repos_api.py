@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 
 import httpx
@@ -8,7 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
 from app.db.base import utcnow
-from app.db.models import Analysis, AnalysisStatus, Repository, Tour, TourVisibility
+from app.db.models import (
+    Analysis,
+    AnalysisStatus,
+    Repository,
+    Tour,
+    TourVisibility,
+    UserRepository,
+)
 from app.services.github_service import GitHubClient, RepoRef, get_github_client
 
 SHA = "a" * 40
@@ -61,6 +68,8 @@ async def seed_repo(
     analyses_ago: list[int],
     public_tours: int = 0,
     private_tours: int = 0,
+    for_user: uuid.UUID | None = None,
+    requested_ago: int | None = None,
 ) -> Repository:
     """Repository with one analysis per `analyses_ago` entry (minutes in the past)."""
     repo = Repository(owner=owner, name=name, default_branch="main")
@@ -88,6 +97,15 @@ async def seed_repo(
                 title=f"Tour {i}",
                 visibility=TourVisibility.PUBLIC if i < public_tours else TourVisibility.PRIVATE,
                 base_commit_sha=analyses[0].commit_sha,
+            )
+        )
+    if for_user is not None:
+        ago = requested_ago if requested_ago is not None else min(analyses_ago)
+        db.add(
+            UserRepository(
+                user_id=for_user,
+                repository_id=repo.id,
+                last_requested_at=now - timedelta(minutes=ago),
             )
         )
     await db.commit()
@@ -142,23 +160,68 @@ async def test_analyze_rate_limited(client: httpx.AsyncClient, fake_gh: FakeGitH
 
 # ---------- GET /repos ----------
 
+AuthHeaders = Callable[..., dict[str, str]]
+USER = uuid.UUID("11111111-1111-1111-1111-111111111111")
+OTHER = uuid.UUID("22222222-2222-2222-2222-222222222222")
 
-async def test_list_empty(client: httpx.AsyncClient) -> None:
+
+async def test_list_requires_sign_in(client: httpx.AsyncClient, db_session: AsyncSession) -> None:
+    await seed_repo(db_session, "acme", "secret", analyses_ago=[1], for_user=USER)
     res = await client.get("/api/v1/repos")
+    assert res.status_code == 401
+    assert res.json()["data"] is None
+
+
+async def test_list_empty(client: httpx.AsyncClient, auth_headers: AuthHeaders) -> None:
+    res = await client.get("/api/v1/repos", headers=auth_headers(USER))
     assert res.status_code == 200
     assert res.json() == {"success": True, "data": [], "error": None}
 
 
-async def test_list_orders_by_latest_analysis_and_counts_public_tours(
-    client: httpx.AsyncClient, db_session: AsyncSession
+async def test_list_only_shows_the_users_own_repos(
+    client: httpx.AsyncClient, db_session: AsyncSession, auth_headers: AuthHeaders
 ) -> None:
-    old = await seed_repo(db_session, "acme", "old", analyses_ago=[60])
-    new = await seed_repo(
-        db_session, "acme", "new", analyses_ago=[30, 1], public_tours=2, private_tours=1
-    )
-    mid = await seed_repo(db_session, "other", "mid", analyses_ago=[10])
+    mine = await seed_repo(db_session, "acme", "mine", analyses_ago=[5], for_user=USER)
+    await seed_repo(db_session, "acme", "theirs", analyses_ago=[1], for_user=OTHER)
+    await seed_repo(db_session, "acme", "anonymous", analyses_ago=[2])
 
-    res = await client.get("/api/v1/repos")
+    data = (await client.get("/api/v1/repos", headers=auth_headers(USER))).json()["data"]
+    assert [d["repository"]["id"] for d in data] == [str(mine.id)]
+    other = (await client.get("/api/v1/repos", headers=auth_headers(OTHER))).json()["data"]
+    assert [d["repository"]["name"] for d in other] == ["theirs"]
+
+
+async def test_analyze_adds_repo_to_users_list_even_when_cached(
+    client: httpx.AsyncClient, fake_gh: FakeGitHub, auth_headers: AuthHeaders
+) -> None:
+    body = {"repo_url": "octo/demo"}
+    assert (await client.post("/api/v1/repos/analyze", json=body)).status_code == 202
+    # Anonymous request is not remembered for anyone.
+    assert (await client.get("/api/v1/repos", headers=auth_headers(USER))).json()["data"] == []
+    # A signed-in user hitting the cached analysis gets it in their list.
+    res = await client.post("/api/v1/repos/analyze", json=body, headers=auth_headers(USER))
+    assert res.status_code == 202
+    data = (await client.get("/api/v1/repos", headers=auth_headers(USER))).json()["data"]
+    assert [d["repository"]["name"] for d in data] == ["demo"]
+    assert (await client.get("/api/v1/repos", headers=auth_headers(OTHER))).json()["data"] == []
+
+
+async def test_list_orders_by_last_request_and_counts_public_tours(
+    client: httpx.AsyncClient, db_session: AsyncSession, auth_headers: AuthHeaders
+) -> None:
+    old = await seed_repo(db_session, "acme", "old", analyses_ago=[60], for_user=USER)
+    new = await seed_repo(
+        db_session,
+        "acme",
+        "new",
+        analyses_ago=[30, 1],
+        public_tours=2,
+        private_tours=1,
+        for_user=USER,
+    )
+    mid = await seed_repo(db_session, "other", "mid", analyses_ago=[10], for_user=USER)
+
+    res = await client.get("/api/v1/repos", headers=auth_headers(USER))
     assert res.status_code == 200
     data = res.json()["data"]
     assert [d["repository"]["id"] for d in data] == [str(new.id), str(mid.id), str(old.id)]
@@ -166,14 +229,16 @@ async def test_list_orders_by_latest_analysis_and_counts_public_tours(
     latest = data[0]["latest_analysis"]
     assert latest is not None and latest["repository"]["id"] == str(new.id)
 
-    limited = (await client.get("/api/v1/repos", params={"limit": 1})).json()["data"]
+    limited = (
+        await client.get("/api/v1/repos", params={"limit": 1}, headers=auth_headers(USER))
+    ).json()["data"]
     assert [d["repository"]["name"] for d in limited] == ["new"]
 
 
 async def test_list_latest_analysis_is_most_recent(
-    client: httpx.AsyncClient, db_session: AsyncSession
+    client: httpx.AsyncClient, db_session: AsyncSession, auth_headers: AuthHeaders
 ) -> None:
-    repo = await seed_repo(db_session, "acme", "multi", analyses_ago=[30, 1, 15])
+    repo = await seed_repo(db_session, "acme", "multi", analyses_ago=[30, 1, 15], for_user=USER)
     newest = Analysis(
         repository_id=repo.id,
         branch="main",
@@ -183,19 +248,21 @@ async def test_list_latest_analysis_is_most_recent(
     )
     db_session.add(newest)
     await db_session.commit()
-    data = (await client.get("/api/v1/repos")).json()["data"]
+    data = (await client.get("/api/v1/repos", headers=auth_headers(USER))).json()["data"]
     assert len(data) == 1
     assert data[0]["latest_analysis"]["id"] == str(newest.id)
     assert data[0]["latest_analysis"]["status"] == "PENDING"
 
 
-async def test_list_filter_q(client: httpx.AsyncClient, db_session: AsyncSession) -> None:
-    await seed_repo(db_session, "Acme", "Widgets", analyses_ago=[2])
-    await seed_repo(db_session, "acme", "gadgets", analyses_ago=[1])
-    await seed_repo(db_session, "zeta", "under_score", analyses_ago=[3])
+async def test_list_filter_q(
+    client: httpx.AsyncClient, db_session: AsyncSession, auth_headers: AuthHeaders
+) -> None:
+    await seed_repo(db_session, "Acme", "Widgets", analyses_ago=[2], for_user=USER)
+    await seed_repo(db_session, "acme", "gadgets", analyses_ago=[1], for_user=USER)
+    await seed_repo(db_session, "zeta", "under_score", analyses_ago=[3], for_user=USER)
 
     async def names(q: str) -> list[str]:
-        res = await client.get("/api/v1/repos", params={"q": q})
+        res = await client.get("/api/v1/repos", params={"q": q}, headers=auth_headers(USER))
         assert res.status_code == 200
         repos = [d["repository"] for d in res.json()["data"]]
         return [f"{r['owner']}/{r['name']}" for r in repos]

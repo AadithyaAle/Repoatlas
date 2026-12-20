@@ -101,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     queryClient.removeQueries({ queryKey: ["repoatlas", "dashboard"] });
+    queryClient.removeQueries({ queryKey: ["repoatlas", "repos", "list"] });
     router.refresh();
     toast.success("Signed out");
   }, [queryClient, router]);
