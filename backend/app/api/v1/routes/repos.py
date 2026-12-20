@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import DbSession, OptionalUser
+from app.api.deps import AuthUser, DbSession, OptionalUser
 from app.schemas.atlas import AnalysisOut, AnalyzeRequest, RepositorySummaryOut
 from app.schemas.common import ApiResponse, ok
 from app.services import analysis_service, repo_service, serializers
@@ -36,14 +36,15 @@ async def analyze_repo(
 @router.get(
     "",
     response_model=ApiResponse[list[RepositorySummaryOut]],
-    summary="Recently analyzed repositories",
+    summary="Repositories the signed-in user has analyzed (requires sign-in)",
 )
 async def list_repos(
     db: DbSession,
+    user: AuthUser,
     q: str | None = Query(default=None, max_length=100, description="Filter by owner/name"),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> ApiResponse[list[RepositorySummaryOut]]:
-    return ok(await repo_service.list_repositories(db, q=q, limit=limit))
+    return ok(await repo_service.list_repositories(db, user_id=user.id, q=q, limit=limit))
 
 
 @router.get(

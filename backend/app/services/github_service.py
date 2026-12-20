@@ -199,6 +199,14 @@ class GitHubClient:
     def last_rate_limit(self) -> RateLimit | None:
         return self._last_rate_limit
 
+    def _drop_token(self) -> None:
+        logger.error(
+            "GitHub rejected GITHUB_TOKEN (401 Bad credentials); continuing without a token "
+            "(60 requests/hour). Replace GITHUB_TOKEN with a valid token and redeploy."
+        )
+        self._client.headers.pop("Authorization", None)
+        self._authenticated = False
+
     def _record_rate_limit(self, resp: httpx.Response) -> None:
         remaining = _int_header(resp.headers, "x-ratelimit-remaining")
         if remaining is None:
@@ -230,6 +238,13 @@ class GitHubClient:
                         ErrorCode.GITHUB_UNAVAILABLE, "GitHub is unreachable, try again later"
                     ) from exc
             else:
+                if resp.status_code == 401 and self._authenticated:
+                    # A revoked/expired server token makes every call fail, even for public
+                    # repos. Fall back to anonymous access (60 req/h) instead of breaking the
+                    # app, and say loudly that GITHUB_TOKEN needs replacing.
+                    await resp.aclose()
+                    self._drop_token()
+                    return await self._send(path, stream=stream)
                 self._record_rate_limit(resp)
                 if resp.status_code < 500:
                     return resp

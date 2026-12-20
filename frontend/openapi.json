@@ -3175,7 +3175,12 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Recently analyzed repositories",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Repositories the signed-in user has analyzed (requires sign-in)",
         "tags": [
           "repositories"
         ]

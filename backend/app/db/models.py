@@ -4,6 +4,7 @@ repositories 1─* analyses 1─* file_nodes
                           1─* edges
 repositories 1─* tours 1─* tour_steps 1─* user_step_progress
              tours 1─* tour_sync_runs
+repositories 1─* user_repositories (per-user "recently analyzed" history)
 `analyses` doubles as the durable job queue (status PENDING is claimed with
 SELECT ... FOR UPDATE SKIP LOCKED by the worker).
 User identity comes from Supabase Auth: `*_user_id` columns hold the JWT `sub` (UUID).
@@ -112,6 +113,25 @@ class Analysis(TimestampMixin, Base):
         UniqueConstraint("repository_id", "commit_sha", name="uq_analyses_repo_commit"),
         Index("ix_analyses_status_created", "status", "created_at"),
     )
+
+
+class UserRepository(Base):
+    """A signed-in user's link to a repository they asked to analyze.
+
+    Analyses are shared and deduplicated per commit, so `analyses.requested_by_user_id` only
+    names the first requester; this table records every user who requested one."""
+
+    __tablename__ = "user_repositories"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    __table_args__ = (Index("ix_user_repositories_user_last", "user_id", "last_requested_at"),)
 
 
 class FileNode(Base):
