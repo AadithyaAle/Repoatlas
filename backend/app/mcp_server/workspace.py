@@ -1,0 +1,254 @@
+"""Local working-tree access for the MCP server: list, read, index and diff a checkout.
+
+Read-only by construction. The only subprocess is `git` with read-only subcommands, and
+analysed code is parsed, never executed. Every path a caller supplies goes through
+`Workspace.resolve`, which refuses anything outside the configured root.
+"""
+
+import os
+import posixpath
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.engine.pipeline import analyze_sources
+from app.engine.source_filter import in_skipped_dir, is_config, is_source
+from app.engine.types import AnalysisResult
+
+DEFAULT_MAX_FILES = 5000
+DEFAULT_MAX_FILE_BYTES = 300_000
+_GIT_TIMEOUT_SECONDS = 30
+# Refs only; no leading dash, so a ref can never be read as a git option.
+_SAFE_REF = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/~^@{}-]{0,199}$")
+
+
+class WorkspaceError(ValueError):
+    """A caller error worth reporting back to the agent verbatim (bad path, bad ref...)."""
+
+
+@dataclass(slots=True)
+class Index:
+    """One analysis of a set of sources, plus what was left out of it."""
+
+    result: AnalysisResult
+    total_source_files: int
+    truncated: bool  # more source files than `max_files`
+    skipped: list[str] = field(default_factory=list)  # too large or not UTF-8 text
+
+
+def _decode(raw: bytes) -> str | None:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return None if "\x00" in text else text
+
+
+def _wanted(path: str) -> tuple[bool, bool]:
+    """(is_config, is_source) for a repo-relative path, honouring `SKIP_DIRS`."""
+    if in_skipped_dir(path):
+        return False, False
+    return is_config(path), is_source(path)
+
+
+def _build_index(
+    files: dict[str, bytes], max_files: int, max_file_bytes: int, total: int | None = None
+) -> Index:
+    sources: dict[str, str] = {}
+    configs: dict[str, str] = {}
+    skipped: list[str] = []
+    for path in sorted(files):
+        raw = files[path]
+        text = _decode(raw) if len(raw) <= max_file_bytes else None
+        if text is None:
+            skipped.append(path)
+        elif is_config(path):
+            configs[path] = text
+        else:
+            sources[path] = text
+    count = total if total is not None else len(sources) + len(skipped)
+    return Index(
+        result=analyze_sources(sources, configs),
+        total_source_files=count,
+        truncated=count > max_files,
+        skipped=skipped,
+    )
+
+
+class Workspace:
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        max_files: int = DEFAULT_MAX_FILES,
+        max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    ) -> None:
+        resolved = Path(root).expanduser().resolve()
+        if not resolved.is_dir():
+            raise WorkspaceError(f"Repository root is not a directory: {root}")
+        self.root = resolved
+        self.max_files = max_files
+        self.max_file_bytes = max_file_bytes
+        self._signature: tuple[tuple[str, int, int], ...] | None = None
+        self._index: Index | None = None
+        self._base_cache: dict[str, Index] = {}
+        self.is_git = self._git_ok("rev-parse", "--is-inside-work-tree")
+
+    # ----------------------------------------------------------------- paths
+    def resolve(self, path: str) -> str:
+        """Normalise a caller path to a repo-relative POSIX path inside the root."""
+        raw = path.strip().replace("\\", "/")
+        if not raw:
+            raise WorkspaceError("Empty path")
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            try:
+                raw = candidate.resolve().relative_to(self.root).as_posix()
+            except ValueError as exc:
+                raise WorkspaceError(f"Path is outside the repository: {path}") from exc
+        norm = posixpath.normpath(raw.removeprefix("./"))
+        if norm == "." or norm.startswith("../") or norm == "..":
+            raise WorkspaceError(f"Path is outside the repository: {path}")
+        real = (self.root / norm).resolve()
+        if real != self.root and self.root not in real.parents:
+            raise WorkspaceError(f"Path is outside the repository: {path}")
+        return norm
+
+    # ------------------------------------------------------------------- git
+    def _git(self, *args: str, stdin: bytes | None = None) -> bytes:
+        # core.fsmonitor/hooksPath off: a repo's local config must not make us run programs.
+        cmd = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+        cmd += ["-C", str(self.root), *args]
+        proc = subprocess.run(  # fixed argv, read-only git subcommands
+            cmd,
+            input=stdin,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if proc.returncode != 0:
+            message = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise WorkspaceError(f"git {args[0]} failed: {message[0] if message else 'error'}")
+        return proc.stdout
+
+    def _git_ok(self, *args: str) -> bool:
+        try:
+            self._git(*args)
+        except (WorkspaceError, OSError, subprocess.SubprocessError):
+            return False
+        return True
+
+    def head(self) -> str | None:
+        if not self.is_git:
+            return None
+        try:
+            return self._git("rev-parse", "HEAD").decode().strip()
+        except WorkspaceError:
+            return None  # repository without commits yet
+
+    def resolve_ref(self, ref: str) -> str:
+        if not self.is_git:
+            raise WorkspaceError("Not a git repository; diff-based tools need git")
+        if not _SAFE_REF.match(ref):
+            raise WorkspaceError(f"Invalid git ref: {ref!r}")
+        out = self._git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        return out.decode().strip()
+
+    def changed_files(self, base_sha: str) -> list[str]:
+        """Files that differ between `base_sha` and the working tree, untracked included."""
+        diff = self._git("diff", "--name-only", "-z", "--no-renames", base_sha, "--")
+        untracked = self._git("ls-files", "-z", "--others", "--exclude-standard")
+        names = {n for n in (diff + untracked).decode("utf-8", "replace").split("\0") if n}
+        return sorted(names)
+
+    # ----------------------------------------------------------------- files
+    def _list_paths(self) -> list[str]:
+        if self.is_git:
+            out = self._git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+            return sorted({p for p in out.decode("utf-8", "replace").split("\0") if p})
+        paths: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            rel_dir = Path(dirpath).relative_to(self.root).as_posix()
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") or d == ".github"]
+            for name in filenames:
+                paths.append(name if rel_dir == "." else f"{rel_dir}/{name}")
+        return sorted(paths)
+
+    def _candidates(self) -> tuple[list[str], list[str]]:
+        """(sources capped to max_files, configs), plus the uncapped source count via len()."""
+        sources: list[str] = []
+        configs: list[str] = []
+        for path in self._list_paths():
+            cfg, src = _wanted(path)
+            if cfg:
+                configs.append(path)
+            elif src:
+                sources.append(path)
+        return sources, configs
+
+    def index(self) -> Index:
+        """Analysis of the working tree, rebuilt only when a file's size or mtime changed."""
+        sources, configs = self._candidates()
+        selected = sources[: self.max_files]
+        signature: list[tuple[str, int, int]] = []
+        for path in selected + configs:
+            try:
+                st = (self.root / path).stat()
+            except OSError:
+                continue  # deleted but still in the git index
+            signature.append((path, st.st_mtime_ns, st.st_size))
+        key = tuple(signature)
+        if self._index is not None and key == self._signature:
+            return self._index
+        files: dict[str, bytes] = {}
+        for path, _, size in signature:
+            if size > self.max_file_bytes:
+                files[path] = b"\0"  # recorded as skipped without reading it
+                continue
+            try:
+                files[path] = (self.root / path).read_bytes()
+            except OSError:
+                continue
+        self._index = _build_index(files, self.max_files, self.max_file_bytes, len(sources))
+        self._signature = key
+        return self._index
+
+    def base_index(self, base_sha: str) -> Index:
+        """Analysis of the committed tree at `base_sha` (cached per SHA)."""
+        if base_sha in self._base_cache:
+            return self._base_cache[base_sha]
+        out = self._git("ls-tree", "-r", "-z", "--name-only", base_sha)
+        sources: list[str] = []
+        configs: list[str] = []
+        for path in out.decode("utf-8", "replace").split("\0"):
+            if not path or "\n" in path:
+                continue
+            cfg, src = _wanted(path)
+            if cfg:
+                configs.append(path)
+            elif src:
+                sources.append(path)
+        wanted = sources[: self.max_files] + configs
+        files = self._cat_files(base_sha, wanted)
+        built = _build_index(files, self.max_files, self.max_file_bytes, len(sources))
+        self._base_cache = {base_sha: built}  # keep one base; agents rarely switch
+        return built
+
+    def _cat_files(self, sha: str, paths: list[str]) -> dict[str, bytes]:
+        if not paths:
+            return {}
+        request = "".join(f"{sha}:{p}\n" for p in paths).encode()
+        data = self._git("cat-file", "--batch", stdin=request)
+        files: dict[str, bytes] = {}
+        pos = 0
+        for path in paths:
+            eol = data.index(b"\n", pos)
+            header = data[pos:eol].split()
+            pos = eol + 1
+            if len(header) < 3 or header[1] != b"blob":
+                continue  # "missing" or not a blob
+            size = int(header[2])
+            files[path] = data[pos : pos + size]
+            pos += size + 1
+        return files

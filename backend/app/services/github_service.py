@@ -14,7 +14,6 @@ exponential backoff).
 import asyncio
 import io
 import logging
-import posixpath
 import tarfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -27,31 +26,12 @@ import httpx
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.log_safety import log_value
-from app.engine.ast_parser import SUPPORTED_EXTENSIONS
+from app.engine.source_filter import in_skipped_dir, is_config, is_source
 
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = (0.5, 1.0, 2.0)
-SKIP_DIRS = frozenset(
-    {
-        "node_modules",
-        ".git",
-        "dist",
-        "build",
-        ".next",
-        "out",
-        "coverage",
-        "__pycache__",
-        ".venv",
-        "venv",
-        "vendor",
-        "site-packages",
-        ".tox",
-        ".mypy_cache",
-    }
-)
-_SKIP_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs", ".d.ts", ".d.mts", ".d.cts")
 _PRIORITY_ROOTS = frozenset({"src", "app", "lib"})
 
 
@@ -96,18 +76,6 @@ def _safe_relpath(member_name: str) -> str | None:
     return "/".join(parts[1:])
 
 
-def _is_config(path: str) -> bool:
-    base = posixpath.basename(path)
-    return base == "jsconfig.json" or (base.startswith("tsconfig") and base.endswith(".json"))
-
-
-def _is_source(path: str) -> bool:
-    lower = path.lower()
-    if lower.endswith(_SKIP_SUFFIXES):
-        return False
-    return posixpath.splitext(path)[1] in SUPPORTED_EXTENSIONS
-
-
 def _priority(path: str) -> tuple[int, int, str]:
     parts = path.split("/")
     preferred = (len(parts) > 1 and parts[0] in _PRIORITY_ROOTS) or (
@@ -138,15 +106,15 @@ def extract_snapshot(data: bytes, *, max_files: int, max_file_bytes: int) -> Sna
                 if path is None:
                     logger.warning("Skipping unsafe tar member %r", member.name)
                     continue
-                if any(part in SKIP_DIRS for part in path.split("/")[:-1]):
+                if in_skipped_dir(path):
                     continue
-                is_config, is_source = _is_config(path), _is_source(path)
-                if not (is_config or is_source):
+                is_cfg, is_src = is_config(path), is_source(path)
+                if not (is_cfg or is_src):
                     continue
                 if member.size > max_file_bytes:
                     skipped.append(path)
                     continue
-                (configs if is_config else candidates)[path] = member
+                (configs if is_cfg else candidates)[path] = member
 
             ranked = sorted(candidates, key=_priority)
             selected = {p: candidates[p] for p in ranked[:max_files]}
@@ -155,13 +123,13 @@ def extract_snapshot(data: bytes, *, max_files: int, max_file_bytes: int) -> Sna
             # Read in archive order so the gzip stream only ever seeks forward.
             to_read = [(p, m, False) for p, m in selected.items()]
             to_read += [(p, m, True) for p, m in configs.items()]
-            for path, member, is_config in sorted(to_read, key=lambda t: t[1].offset_data):
+            for path, member, as_config in sorted(to_read, key=lambda t: t[1].offset_data):
                 fh = tf.extractfile(member)
                 text = _decode(fh.read()) if fh is not None else None
                 if text is None:
                     skipped.append(path)
                 else:
-                    (config_files if is_config else sources)[path] = text
+                    (config_files if as_config else sources)[path] = text
     except (tarfile.TarError, OSError, EOFError) as exc:
         raise AppError(
             ErrorCode.GITHUB_UNAVAILABLE, "Could not read the repository archive from GitHub"

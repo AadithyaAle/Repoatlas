@@ -77,6 +77,7 @@ already computed.
 | **Architecture report export** | One click in the graph toolbar downloads an `ARCHITECTURE.md`: summary metrics, a Mermaid diagram of the most central files, the riskiest files (same reverse-BFS formulas as the API), roles, cycles and commit-pinned permalinks. Generated in the browser. | [`architecture-report.ts`](frontend/src/lib/report/architecture-report.ts), [`export-report-button.tsx`](frontend/src/components/graph/export-report-button.tsx) |
 | **Dashboard** | Repository analytics (roles, languages, riskiest files), tour health with sync history, trainee progress and first-try accuracy, and your own learning progress. | [`dashboard_service.py`](backend/app/services/dashboard_service.py), [`frontend/src/components/dashboard`](frontend/src/components/dashboard) |
 | **AI step drafts (optional)** | Draft a step title, explanation and checkpoint for a pinned range, grounded in the file's role, imports, dependents and blast radius. Output is schema-validated, cached and rate-limited. | [`ai_service.py`](backend/app/services/ai_service.py) |
+| **Agent interface (MCP)** | Coding agents (Claude Code, Cursor, etc.) query the same engine over MCP against a **local checkout, uncommitted changes included**: repo overview, file context, blast radius, tests to run, symbol search and a `check_change` gate (new cycles, imports of deleted files, syntax errors). Compact JSON with capped lists, read-only, never executes repo code. | [`backend/app/mcp_server`](backend/app/mcp_server) |
 
 ### Core algorithms at a glance
 
@@ -181,6 +182,32 @@ below. Full guide: [Self-hosting](https://aadithyaale.github.io/Repoatlas/self-h
 cd backend  && uv run ruff check . && uv run mypy app && uv run pytest
 cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
 ```
+
+## Use with coding agents (MCP)
+
+RepoAtlas ships a read-only [MCP](https://modelcontextprotocol.io) server so agents learn a codebase
+from a few compact tool calls instead of reading files. It indexes the local working tree (respecting
+`.gitignore`), so it works on any Python/JS/TS repo, not only this one. Requires `uv` and `git`.
+
+```bash
+# Claude Code: register for the repository you are working in
+claude mcp add repoatlas -- uv run --directory /abs/path/Repoatlas/backend --extra mcp \
+  python -m app.mcp_server --root /abs/path/to/your-repo
+```
+
+Other clients take the same command in their MCP config (`command: "uv"`, `args: [...]`).
+
+| Tool | Use it |
+|---|---|
+| `repo_overview` | once per session: languages, layout, entry points, core files, riskiest files, cycles |
+| `find_symbol` | locate a class, function, export or file by name |
+| `get_file_context` | before editing a file: role, imports, dependents, risk, symbols, tests, hint |
+| `blast_radius` | files impacted by changing a set of paths, by depth, plus tests to run |
+| `find_tests_for` | tests that cover a set of paths |
+| `check_change` | after editing: diff against a git ref, `pass` / `warn` / `fail` with reasons |
+
+Also provided: resources `repoatlas://guide` and `repoatlas://overview`, and prompts `onboard` and
+`safe_change`. Lists are capped by `limit` and a capped list reports `<key>_more`.
 
 ## Environment variables
 
