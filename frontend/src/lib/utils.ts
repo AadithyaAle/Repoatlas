@@ -12,6 +12,15 @@ export function formatNumber(value: number | null | undefined): string {
   return value >= 10_000 ? compact.format(value) : value.toLocaleString("en");
 }
 
+/** Mirrors backend `MAX_REPORTED_CYCLES`: the stored cycle list is capped at this many. */
+export const MAX_REPORTED_CYCLES = 100;
+
+/** "100+" when the backend hit its cap (a big repo can have millions of loops). */
+export function formatCycleCount(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  return value >= MAX_REPORTED_CYCLES ? `${MAX_REPORTED_CYCLES}+` : formatNumber(value);
+}
+
 export function shortSha(sha: string | null | undefined): string {
   return sha ? sha.slice(0, 7) : "—";
 }

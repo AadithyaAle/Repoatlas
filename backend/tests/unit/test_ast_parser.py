@@ -31,6 +31,12 @@ def _specs(parsed: ParsedFile) -> dict[str, ImportRef]:
         ("a.mts", Language.TYPESCRIPT),
         ("a.cts", Language.TYPESCRIPT),
         ("A.TSX", Language.TYPESCRIPT),
+        ("src/a.c", Language.C),
+        ("include/a.h", Language.C),
+        ("a.cc", Language.CPP),
+        ("a.cpp", Language.CPP),
+        ("a.hpp", Language.CPP),
+        ("A.CXX", Language.CPP),
         ("README.md", None),
         ("Makefile", None),
         ("styles.css", None),
@@ -476,3 +482,65 @@ def test_ts_real_syntax_error_outside_types_still_warns() -> None:
     parsed = parse_file("src/broken.ts", "type T = { a: string }\nconst x = (1 +;\n")
     assert parsed.parse_warning is not None
     assert parsed.parse_warning.startswith("Syntax error line 2")
+
+
+C_SOURCE = """#include "util/log.h"
+#include <stdio.h>
+#ifdef HAVE_SSL
+#include "tls.h"
+#endif
+#include MACRO_HEADER
+
+struct point { int x; int y; };
+typedef struct list { struct list *next; } list_t;
+struct forward;
+static int helper(void) { return 0; }
+int *make(char c);
+int main(int argc, char **argv) { return helper(); }
+"""
+
+
+def test_c_includes_functions_and_structs() -> None:
+    parsed = parse_file("src/main.c", C_SOURCE)
+    assert parsed.language is Language.C
+    assert parsed.parse_warning is None
+    assert [(r.specifier, r.kind, r.line) for r in parsed.imports] == [
+        ("util/log.h", ImportKind.STATIC, 1),
+        ("<stdio.h>", ImportKind.STATIC, 2),
+        ("tls.h", ImportKind.STATIC, 4),
+    ]
+    assert parsed.functions == ["helper", "main"]
+    assert parsed.classes == ["point", "list"]
+    assert parsed.exports == ["point", "list", "make", "main"]  # `static helper` stays private
+
+
+CPP_HEADER = """#pragma once
+#include <vector>
+namespace db {
+class Table : public Base {
+ public:
+  void put(int k);
+};
+template <typename T> struct Box { T value; };
+extern "C" { int c_api(void); }
+}
+"""
+
+
+def test_cpp_header_detected_and_namespaces_walked() -> None:
+    parsed = parse_file("include/db/table.h", CPP_HEADER)
+    assert parsed.language is Language.CPP  # `.h` with C++ syntax
+    assert [r.specifier for r in parsed.imports] == ["<vector>"]
+    assert parsed.classes == ["Table", "Box"]
+    assert parsed.exports == ["Table", "Box", "c_api"]
+
+
+def test_cpp_out_of_line_members_and_syntax_errors() -> None:
+    parsed = parse_file(
+        "src/table.cc", '#include "db/table.h"\nvoid db::Table::put(int k) {}\nint broken( {\n'
+    )
+    assert parsed.language is Language.CPP
+    assert parsed.functions == ["db::Table::put"]
+    assert parsed.parse_warning is not None and parsed.parse_warning.startswith(
+        "Syntax error line 3"
+    )

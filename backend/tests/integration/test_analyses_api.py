@@ -4,8 +4,11 @@ import uuid
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.base import utcnow
 from app.db.models import Analysis, AnalysisStatus, EdgeRow, FileNode, Repository
 from app.engine.types import FileRole, ImportKind, Language
+from app.schemas.atlas import GraphEdgeOut, GraphNodeOut, GraphOut
+from app.schemas.common import ApiResponse
 
 SHA = "b" * 40
 # Diamond: a -> b, a -> c, b -> d, c -> d
@@ -135,6 +138,52 @@ async def test_graph(client: httpx.AsyncClient, db_session: AsyncSession) -> Non
     assert data["nodes"][3]["in_degree"] == 2 and data["nodes"][3]["role"] == "LEAF"
     assert [(e["source"], e["target"], e["line"]) for e in data["edges"]] == EDGES
     assert all(e["kind"] == "static" and e["is_circular"] is False for e in data["edges"])
+
+
+async def test_graph_payload_matches_schema(
+    client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    """The hand-built cached envelope must stay identical to `ApiResponse[GraphOut]`."""
+    aid = await seed(db_session)
+    res = await client.get(url(aid, "/graph"))
+    body = res.json()
+    validated = ApiResponse[GraphOut].model_validate(body)
+    assert validated.model_dump(mode="json") == body
+    assert list(body["data"]) == list(GraphOut.model_fields)
+    assert list(body["data"]["nodes"][0]) == list(GraphNodeOut.model_fields)
+    assert list(body["data"]["edges"][0]) == list(GraphEdgeOut.model_fields)
+
+
+async def test_graph_etag_revalidation_and_gzip(
+    client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    aid = await seed(db_session)
+    first = await client.get(url(aid, "/graph"), headers={"accept-encoding": "gzip"})
+    assert first.status_code == 200
+    assert first.headers["content-encoding"] == "gzip"
+    assert first.headers["cache-control"] == "private, no-cache"
+    etag = first.headers["etag"]
+    again = await client.get(url(aid, "/graph"), headers={"if-none-match": etag})
+    assert again.status_code == 304 and again.content == b""
+    plain = await client.get(url(aid, "/graph"), headers={"accept-encoding": "identity"})
+    assert "content-encoding" not in plain.headers
+    assert plain.json() == first.json()
+
+
+async def test_graph_cache_follows_a_rerun(
+    client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    aid = await seed(db_session)
+    first = await client.get(url(aid, "/graph"))
+    analysis = await db_session.get(Analysis, aid)
+    assert analysis is not None
+    analysis.finished_at = utcnow()
+    analysis.cycles = [["a.py"]]
+    await db_session.commit()
+    second = await client.get(url(aid, "/graph"), headers={"if-none-match": first.headers["etag"]})
+    assert second.status_code == 200
+    assert second.headers["etag"] != first.headers["etag"]
+    assert second.json()["data"]["cycles"] == [["a.py"]]
 
 
 async def test_file_content_and_permalink(

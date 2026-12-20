@@ -14,15 +14,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { fileName } from "@/lib/graph/layout";
-import { cn } from "@/lib/utils";
-
-/** Mirrors backend `MAX_REPORTED_CYCLES`. */
-const MAX_REPORTED_CYCLES = 100;
+import { MAX_REPORTED_CYCLES, cn, formatNumber } from "@/lib/utils";
 
 export type CyclesDialogProps = {
   cycles: string[][];
   /** Number of files that sit on any cycle (complete, unlike `cycles`). */
   circularFileCount: number;
+  /** Files per cycle group (strongly connected component), largest first. */
+  cycleGroupSizes?: number[];
   onNavigate: (path: string) => void;
   isolated: boolean;
   onIsolateChange: (isolated: boolean) => void;
@@ -33,6 +32,7 @@ export type CyclesDialogProps = {
 export function CyclesDialog({
   cycles,
   circularFileCount,
+  cycleGroupSizes = [],
   onNavigate,
   isolated,
   onIsolateChange,
@@ -40,6 +40,13 @@ export function CyclesDialog({
 }: CyclesDialogProps) {
   const [open, setOpen] = React.useState(false);
   const truncated = cycles.length >= MAX_REPORTED_CYCLES;
+  // Shortest loops first: they have the fewest edges to choose from when breaking them.
+  const ordered = React.useMemo(
+    () => [...cycles].sort((a, b) => a.length - b.length || a.join("\n").localeCompare(b.join("\n"))),
+    [cycles],
+  );
+  const groups = cycleGroupSizes.length || (cycles.length > 0 ? 1 : 0);
+  const largest = cycleGroupSizes[0] ?? 0;
 
   const go = (path: string) => {
     setOpen(false);
@@ -53,27 +60,32 @@ export function CyclesDialog({
           variant="outline"
           size="sm"
           className={cn("gap-1.5", className)}
-          aria-label={`List ${cycles.length} circular dependencies`}
+          aria-label={`List ${cycles.length}${truncated ? "+" : ""} circular dependencies`}
           disabled={cycles.length === 0}
         >
           <RefreshCcw aria-hidden />
           <span className="hidden xl:inline">List cycles</span>
-          <span className="tabular-nums">{cycles.length}</span>
+          <span className="tabular-nums">
+            {cycles.length}
+            {truncated ? "+" : ""}
+          </span>
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Circular dependencies</DialogTitle>
           <DialogDescription>
-            {cycles.length} cycle{cycles.length === 1 ? "" : "s"}
-            {truncated ? ` (first ${MAX_REPORTED_CYCLES} reported)` : ""} across{" "}
-            {circularFileCount} file{circularFileCount === 1 ? "" : "s"}. Each arrow means
-            &ldquo;imports&rdquo;. Cycles make modules impossible to load or test in isolation —
-            break one edge to untangle the loop.
+            {formatNumber(circularFileCount)} file{circularFileCount === 1 ? "" : "s"} sit in{" "}
+            {groups} cycle group{groups === 1 ? "" : "s"}
+            {largest > 1 ? ` (largest: ${formatNumber(largest)} files)` : ""}.{" "}
+            {truncated
+              ? `A group that big contains far more loops than anyone could read, so these are the ${MAX_REPORTED_CYCLES} shortest loops through the best-connected files of each group: the cheapest edges to cut.`
+              : `${cycles.length} loop${cycles.length === 1 ? "" : "s"}, shortest first.`}{" "}
+            Each arrow means &ldquo;imports&rdquo;. Break one edge to untangle a loop.
           </DialogDescription>
         </DialogHeader>
         <ol className="min-h-0 space-y-2 overflow-y-auto pr-1">
-          {cycles.map((cycle, i) => {
+          {ordered.map((cycle, i) => {
             const first = cycle[0];
             return (
               <li key={cycle.join("|")} className="rounded-md border bg-muted/20 px-3 py-2">

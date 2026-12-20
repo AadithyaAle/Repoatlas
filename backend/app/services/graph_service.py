@@ -6,6 +6,7 @@ analysis id in a small LRU; blast-radius queries then cost one BFS, not a DB rou
 
 import uuid
 from collections import OrderedDict
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +19,52 @@ from app.engine.types import DependencyGraph, Edge
 
 _CACHE_SIZE = 32
 _cache: OrderedDict[uuid.UUID, DependencyGraph] = OrderedDict()
+
+# Serialized `GET /graph` envelopes (see analysis_query_service.get_graph_payload).
+_GRAPH_CACHE_BYTES = 64 * 1024 * 1024  # raw + gzip bytes kept in memory across analyses
+
+
+@dataclass(frozen=True, slots=True)
+class GraphPayload:
+    etag: str
+    raw: bytes  # JSON of the `ApiResponse[GraphOut]` envelope
+    gzipped: bytes
+
+    @property
+    def size(self) -> int:
+        return len(self.raw) + len(self.gzipped)
+
+
+_graph_cache: OrderedDict[uuid.UUID, GraphPayload] = OrderedDict()
+_graph_cache_bytes = 0
+
+
+def cache_graph_payload(analysis_id: uuid.UUID, payload: GraphPayload) -> None:
+    global _graph_cache_bytes
+    invalidate_graph(analysis_id)
+    if payload.size > _GRAPH_CACHE_BYTES:
+        return
+    _graph_cache[analysis_id] = payload
+    _graph_cache_bytes += payload.size
+    while _graph_cache_bytes > _GRAPH_CACHE_BYTES:
+        _, evicted = _graph_cache.popitem(last=False)
+        _graph_cache_bytes -= evicted.size
+
+
+def invalidate_graph(analysis_id: uuid.UUID) -> None:
+    global _graph_cache_bytes
+    old = _graph_cache.pop(analysis_id, None)
+    if old is not None:
+        _graph_cache_bytes -= old.size
+
+
+def cached_graph_payload(analysis_id: uuid.UUID, etag: str) -> GraphPayload | None:
+    """The cached serialized graph when it was built for this exact `etag`."""
+    payload = _graph_cache.get(analysis_id)
+    if payload is None or payload.etag != etag:
+        return None
+    _graph_cache.move_to_end(analysis_id)
+    return payload
 
 
 async def get_analysis(db: AsyncSession, analysis_id: uuid.UUID) -> Analysis:
@@ -67,6 +114,7 @@ async def load_graph(db: AsyncSession, analysis_id: uuid.UUID) -> DependencyGrap
 def invalidate(analysis_id: uuid.UUID) -> None:
     """Call when an analysis is reset/re-run (force)."""
     _cache.pop(analysis_id, None)
+    invalidate_graph(analysis_id)
 
 
 async def get_file_node(db: AsyncSession, analysis_id: uuid.UUID, path: str) -> FileNode:

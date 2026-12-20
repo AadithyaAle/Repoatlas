@@ -166,8 +166,9 @@ level    = LOW if risk &lt; 5 · MEDIUM if &lt; 15 · HIGH if &lt; 35 · otherwi
       <h2 id="cycles">Cycle detection: three-colour DFS + Tarjan</h2>
       <p>Circular imports are found in two passes over the forward graph:</p>
       <ul>
-        <li>An <strong>iterative three-colour DFS</strong> — <span class="badge" style="--c: var(--dfs-white)">white</span> unvisited, <span class="badge" style="--c: var(--dfs-grey)">grey</span> on the current path, <span class="badge" style="--c: var(--dfs-black)">black</span> finished — records a concrete cycle whenever it meets a grey file (a <em>back edge</em>). Each cycle is rotated so its smallest path comes first; at most 100 are reported.</li>
+        <li>An <strong>iterative three-colour DFS</strong> — <span class="badge" style="--c: var(--dfs-white)">white</span> unvisited, <span class="badge" style="--c: var(--dfs-grey)">grey</span> on the current path, <span class="badge" style="--c: var(--dfs-black)">black</span> finished — records a concrete cycle whenever it meets a grey file (a <em>back edge</em>). Each cycle is rotated so its smallest path comes first.</li>
         <li><strong>Tarjan's strongly connected components</strong> then marks <em>every</em> file and import that lies on any cycle (components with more than one file, or a self-import), even when the DFS reported only one of several overlapping cycles. These become <code>is_circular</code> and <code>scc_id</code>.</li>
+        <li><strong>At most 100 concrete cycles are reported.</strong> One large component (a "cycle group") can contain millions of distinct loops, so the count of loops is not a useful number; the SCCs are. RepoAtlas first takes the <em>shortest</em> cycle through the best-connected files of every SCC, round-robin from the largest SCC down, so each group is represented and the listed loops are the cheapest to break. DFS back-edge cycles fill whatever room is left. The UI shows "100+" when the cap is hit, together with the number and size of cycle groups.</li>
       </ul>
       <div class="algo" id="algo-dfs" data-algo="dfs">
         <div class="algo-head">
@@ -345,7 +346,7 @@ level    = LOW if risk &lt; 5 · MEDIUM if &lt; 15 · HIGH if &lt; 35 · otherwi
           <tr><td>Build graph</td><td><code>O(E log E + N log N)</code></td><td>Dedup + sorted adjacency lists</td></tr>
           <tr><td>Blast radius (one file)</td><td><code>O(N + E)</code></td><td>Reverse BFS on the cached graph</td></tr>
           <tr><td>Riskiest files (dashboard)</td><td><code>O(N · (N + E))</code></td><td>One BFS per file</td></tr>
-          <tr><td>Cycle detection</td><td><code>O(N + E)</code> + <code>O(C · L)</code></td><td>DFS + Tarjan; canonicalising <em>C</em> reported cycles of length <em>L</em> (C ≤ 100)</td></tr>
+          <tr><td>Cycle detection</td><td><code>O(N + E)</code> + <code>O(C · L)</code></td><td>DFS + Tarjan; canonicalising <em>C</em> reported cycles of length <em>L</em> (C ≤ 100); shortest-cycle BFS per SCC is capped at 2M edge visits</td></tr>
           <tr><td>Role classification</td><td><code>O(N + E)</code></td><td>Degrees, then O(1) per file</td></tr>
           <tr><td>PageRank</td><td><code>O(50 · (N + E))</code></td><td>Fixed 50 iterations</td></tr>
           <tr><td>Drift: healthy check</td><td><code>O(n)</code></td><td><em>n</em> = snippet lines</td></tr>

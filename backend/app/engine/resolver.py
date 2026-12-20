@@ -11,6 +11,12 @@ Bare package specifiers (react, numpy) are external and return None.
 Monorepos: every directory containing a tsconfig/jsconfig gets its own `TsPathConfig`; an
 importing file uses the config of its nearest ancestor directory. `@/` and `~/` without a
 matching `paths` entry fall back to `<config dir>/src/` then `<config dir>/`.
+Workspace packages: every `package.json` with a `name` makes `name` and `name/sub` resolve into
+that package's sources (its `exports`/`types`/`main` entry mapped from `dist/` back to `src/`,
+then `src/index.*`, then `index.*`), the way npm/pnpm/yarn workspaces link them.
+C/C++: `#include "x.h"` resolves next to the including file first, then by path suffix anywhere
+in the repo (closest directory wins), which covers the usual `-I include/` layouts without a
+build system. `#include <x>` that matches no repo file is a system/library header (external).
 """
 
 import json
@@ -19,6 +25,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.engine.types import ImportRef, Language
+
+C_FAMILY_EXTENSIONS = frozenset(
+    ".c .h .cc .cpp .cxx .c++ .hh .hpp .hxx .h++ .ipp .inl .tpp .ixx .cppm".split()
+)
+C_LANGUAGES = frozenset({Language.C, Language.CPP})
 
 _PROBE_EXTENSIONS = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 _ESM_REWRITES: dict[str, tuple[str, ...]] = {
@@ -33,6 +44,8 @@ _ASSET_EXTENSIONS = frozenset(
     " .graphql .gql .vue .svelte .astro .csv .xml".split()
 )
 _DEFAULT_ALIASES = ("@/", "~/")
+_BUILD_DIRS = ("dist/", "build/", "lib/", "out/", "esm/", "cjs/")
+_PACKAGE_JSON = "package.json"
 _CONFIG_PRIORITY = ("tsconfig.json", "jsconfig.json")
 
 
@@ -54,6 +67,10 @@ class ResolverConfig:
     ts_configs: dict[str, TsPathConfig] = field(default_factory=dict)
     # First path segment of every module importable from a python root (for `is_external`).
     python_top_level: set[str] = field(default_factory=set)
+    # Workspace package name -> (package dir, entry candidates relative to it, best first).
+    packages: dict[str, tuple[str, list[str]]] = field(default_factory=dict)
+    # C/C++ header basename -> every repo path with that basename (sorted).
+    c_by_name: dict[str, list[str]] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------------------------
@@ -195,7 +212,12 @@ def _config_rank(path: str) -> tuple[int, str]:
 def build_resolver_config(all_paths: set[str], config_files: dict[str, str]) -> ResolverConfig:
     """`config_files` maps repo-relative path -> raw content for tsconfig*.json / jsconfig.json
     (JSON with comments and trailing commas must be tolerated)."""
-    raw = {path: _load_jsonc(content) for path, content in config_files.items()}
+    manifests = {p: c for p, c in config_files.items() if posixpath.basename(p) == _PACKAGE_JSON}
+    raw = {
+        path: _load_jsonc(content)
+        for path, content in config_files.items()
+        if path not in manifests
+    }
     by_dir: dict[str, list[str]] = {}
     for path in raw:
         by_dir.setdefault(posixpath.dirname(path), []).append(path)
@@ -219,7 +241,66 @@ def build_resolver_config(all_paths: set[str], config_files: dict[str, str]) -> 
         python_roots=python_roots,
         ts_configs=ts_configs,
         python_top_level=python_top_level,
+        packages=_workspace_packages(manifests),
+        c_by_name=_c_index(all_paths),
     )
+
+
+def _entry_strings(value: Any) -> list[str]:
+    """Flatten a package.json `exports["."]`-style value (string / conditions object)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        out: list[str] = []
+        for key in ("types", "source", "import", "module", "default", "require", "node"):
+            out.extend(_entry_strings(value.get(key)))
+        return out
+    if isinstance(value, list):
+        return [s for item in value for s in _entry_strings(item)]
+    return []
+
+
+def _source_candidates(entry: str) -> list[str]:
+    """`./dist/index.js` -> [`src/index.js`, `index.js`, `dist/index.js`]: built output mapped
+    back to where its sources usually live (probing later rewrites `.js` -> `.ts`)."""
+    entry = entry.removeprefix("./")
+    if entry.endswith(".d.ts"):
+        entry = entry[: -len(".d.ts")] + ".ts"
+    for build in _BUILD_DIRS:
+        if entry.startswith(build):
+            rest = entry[len(build) :]
+            return [rest if rest.startswith("src/") else f"src/{rest}", rest, entry]
+    return [entry]
+
+
+def _workspace_packages(manifests: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
+    packages: dict[str, tuple[str, list[str]]] = {}
+    for path in sorted(manifests, key=lambda p: (p.count("/"), p)):  # shallowest wins on clash
+        data = _load_jsonc(manifests[path])
+        name = data.get("name")
+        if not isinstance(name, str) or not name or name in packages:
+            continue
+        exports = data.get("exports")
+        dot = exports.get(".") if isinstance(exports, dict) and "." in exports else exports
+        entries = _entry_strings(dot)
+        for key in ("source", "types", "typings", "module", "main"):
+            entries.extend(_entry_strings(data.get(key)))
+        candidates: list[str] = []
+        for entry in entries:
+            for candidate in _source_candidates(entry):
+                if candidate not in candidates:
+                    candidates.append(candidate)
+        candidates.extend(c for c in ("src/index", "index") if c not in candidates)
+        packages[name] = (posixpath.dirname(path), candidates)
+    return packages
+
+
+def _c_index(all_paths: set[str]) -> dict[str, list[str]]:
+    index: dict[str, list[str]] = {}
+    for path in sorted(all_paths):
+        if posixpath.splitext(path)[1].lower() in C_FAMILY_EXTENSIONS:
+            index.setdefault(posixpath.basename(path), []).append(path)
+    return index
 
 
 def _python_layout(all_paths: set[str]) -> tuple[list[str], set[str]]:
@@ -285,6 +366,12 @@ def is_external(specifier: str, language: Language, config: ResolverConfig) -> b
         if specifier.startswith("."):
             return False
         return specifier.split(".", 1)[0] not in config.python_top_level
+    if language in C_LANGUAGES:
+        # Only an unresolved `"./x.h"` / `"../x.h"` is certainly a broken repo path; any other
+        # miss is a system/library header or one found through an -I path outside the repo.
+        return not specifier.startswith(("./", "../"))
+    if _workspace_package(specifier, config) is not None:
+        return False
     if _is_relative_js(specifier) or specifier.startswith(("#", *_DEFAULT_ALIASES)):
         return False
     if ":" in specifier:  # node:fs, https://...
@@ -322,6 +409,79 @@ def _probe_js(candidate: str | None, all_paths: set[str]) -> str | None:
     index = f"{candidate}/index" if candidate else "index"
     options.extend(index + ext for ext in _PROBE_EXTENSIONS)
     return next((option for option in options if option in all_paths), None)
+
+
+def _workspace_package(
+    specifier: str, config: ResolverConfig
+) -> tuple[tuple[str, list[str]], str] | None:
+    """(package entry, subpath) when `specifier` is `name` or `name/sub` of a workspace package."""
+    if not config.packages or specifier.startswith((".", "/")):
+        return None
+    parts = specifier.split("/")
+    name_len = 2 if specifier.startswith("@") else 1
+    name = "/".join(parts[:name_len])
+    package = config.packages.get(name)
+    if package is None:
+        return None
+    return package, "/".join(parts[name_len:])
+
+
+def _resolve_package(
+    package: tuple[str, list[str]], subpath: str, all_paths: set[str]
+) -> str | None:
+    directory, entries = package
+    if subpath:
+        for root in ("src", "", "lib"):
+            found = _probe_js(_join(directory, posixpath.join(root, subpath)), all_paths)
+            if found is not None:
+                return found
+        for entry in entries:  # `pkg/sub` -> `<dir>/<entry dir>/sub` (e.g. src/sub)
+            found = _probe_js(
+                _join(directory, posixpath.join(posixpath.dirname(entry), subpath)), all_paths
+            )
+            if found is not None:
+                return found
+        return None
+    for entry in entries:
+        found = _probe_js(_join(directory, entry), all_paths)
+        if found is not None:
+            return found
+    return None
+
+
+def _resolve_c(
+    from_path: str, specifier: str, all_paths: set[str], config: ResolverConfig
+) -> str | None:
+    system = specifier.startswith("<")
+    header = specifier.strip('<>"').strip()
+    if not system:
+        local = _join(posixpath.dirname(from_path), header)
+        if local is not None and local in all_paths:
+            return local
+    while header.startswith(("./", "../")):
+        header = header.split("/", 1)[1]
+    clean = _norm(header)
+    if not clean:
+        return None
+    if clean in all_paths:
+        return clean
+    suffix = "/" + clean
+    matches = [p for p in config.c_by_name.get(posixpath.basename(clean), []) if p.endswith(suffix)]
+    if not matches:
+        return None
+    # The candidate sharing the longest directory prefix with the includer is the one a
+    # build would most likely pick (same component / library).
+    from_parts = from_path.split("/")
+
+    def shared(path: str) -> int:
+        count = 0
+        for a, b in zip(from_parts, path.split("/"), strict=False):
+            if a != b:
+                break
+            count += 1
+        return count
+
+    return min(matches, key=lambda p: (-shared(p), p.count("/"), p))
 
 
 def _nearest_ts_config(from_path: str, config: ResolverConfig) -> TsPathConfig | None:
@@ -363,6 +523,12 @@ def _resolve_js(
                 found = _probe_js(_norm(target.replace("*", capture, 1)), all_paths)
                 if found is not None:
                     return found
+
+    package = _workspace_package(specifier, config)
+    if package is not None:
+        found = _resolve_package(*package, all_paths)
+        if found is not None:
+            return found
 
     if specifier.startswith(_DEFAULT_ALIASES):
         base = ts_config.directory if ts_config is not None else ""
@@ -455,6 +621,9 @@ def resolve_import_targets(
     or external."""
     if language is Language.PYTHON:
         return _resolve_python(from_path, ref, all_paths, config)
+    if language in C_LANGUAGES:
+        hit = _resolve_c(from_path, ref.specifier, all_paths, config)
+        return [hit] if hit is not None else []
     found = _resolve_js(from_path, ref.specifier, all_paths, config)
     return [found] if found is not None else []
 

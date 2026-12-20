@@ -1,43 +1,105 @@
-"""Read-side queries over a COMPLETED analysis: graph, file content and blast radius."""
+"""Read-side queries over a COMPLETED analysis: graph, file content and blast radius.
 
+The graph of a big repo is ~1.5 MB of JSON. A completed analysis never changes (a forced re-run
+bumps `finished_at`), so the serialized and gzipped envelope is cached per analysis and served
+with an ETag: repeat loads skip the two large queries, ORM hydration, validation and gzip, and
+browsers revalidate with a 304 instead of downloading it again.
+"""
+
+import gzip
 import uuid
 
+from pydantic_core import to_json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
 from app.db.models import EdgeRow, FileNode
 from app.engine.graph_algorithms import blast_radius, risk_level
-from app.schemas.atlas import BlastRadiusOut, FileContentOut, GraphEdgeOut, GraphNodeOut, GraphOut
+from app.schemas.atlas import BlastRadiusOut, FileContentOut
 from app.services import graph_service, serializers
 
+_GZIP_LEVEL = 6  # ~same ratio as 9 on JSON at a third of the CPU
 
-async def get_graph(db: AsyncSession, analysis_id: uuid.UUID) -> GraphOut:
+
+async def get_graph_payload(db: AsyncSession, analysis_id: uuid.UUID) -> graph_service.GraphPayload:
+    """Serialized graph envelope for a COMPLETED analysis (cached; see module docstring)."""
     analysis = await graph_service.get_completed_analysis(db, analysis_id)
-    nodes = await db.scalars(  # `content` is deferred and never loaded here
-        select(FileNode).where(FileNode.analysis_id == analysis_id).order_by(FileNode.path)
+    stamp = analysis.finished_at.timestamp() if analysis.finished_at else 0
+    etag = f'W/"graph-{analysis.id}-{stamp:.6f}"'
+    cached = graph_service.cached_graph_payload(analysis_id, etag)
+    if cached is not None:
+        return cached
+
+    # Plain column tuples: no ORM identity map / attribute instrumentation for ~10k rows.
+    node_rows = await db.execute(
+        select(
+            FileNode.path,
+            FileNode.language,
+            FileNode.loc,
+            FileNode.in_degree,
+            FileNode.out_degree,
+            FileNode.role,
+            FileNode.pagerank,
+            FileNode.is_circular,
+            FileNode.scc_id,
+            FileNode.parse_warning,
+            FileNode.exports,
+            FileNode.functions,
+            FileNode.classes,
+        )
+        .where(FileNode.analysis_id == analysis_id)
+        .order_by(FileNode.path)
     )
-    edges = await db.scalars(
-        select(EdgeRow)
+    edge_rows = await db.execute(
+        select(
+            EdgeRow.source_path,
+            EdgeRow.target_path,
+            EdgeRow.kind,
+            EdgeRow.line,
+            EdgeRow.is_circular,
+        )
         .where(EdgeRow.analysis_id == analysis_id)
         .order_by(EdgeRow.source_path, EdgeRow.target_path)
     )
-    return GraphOut(
-        analysis_id=analysis.id,
-        commit_sha=analysis.commit_sha,
-        nodes=[GraphNodeOut.model_validate(n) for n in nodes],
-        edges=[
-            GraphEdgeOut(
-                source=e.source_path,
-                target=e.target_path,
-                kind=e.kind,
-                line=e.line,
-                is_circular=e.is_circular,
-            )
-            for e in edges
-        ],
-        cycles=analysis.cycles or [],
+    # Same field names/order as GraphNodeOut / GraphEdgeOut (asserted by the API tests).
+    envelope = {
+        "success": True,
+        "data": {
+            "analysis_id": str(analysis.id),
+            "commit_sha": analysis.commit_sha,
+            "nodes": [
+                {
+                    "path": r[0],
+                    "language": r[1],
+                    "loc": r[2],
+                    "in_degree": r[3],
+                    "out_degree": r[4],
+                    "role": r[5],
+                    "pagerank": r[6],
+                    "is_circular": r[7],
+                    "scc_id": r[8],
+                    "parse_warning": r[9],
+                    "exports": r[10],
+                    "functions": r[11],
+                    "classes": r[12],
+                }
+                for r in node_rows
+            ],
+            "edges": [
+                {"source": s, "target": t, "kind": k, "line": line, "is_circular": c}
+                for s, t, k, line, c in edge_rows
+            ],
+            "cycles": analysis.cycles or [],
+        },
+        "error": None,
+    }
+    raw = to_json(envelope)
+    payload = graph_service.GraphPayload(
+        etag=etag, raw=raw, gzipped=gzip.compress(raw, _GZIP_LEVEL, mtime=0)
     )
+    graph_service.cache_graph_payload(analysis_id, payload)
+    return payload
 
 
 async def get_file(db: AsyncSession, analysis_id: uuid.UUID, path: str) -> FileContentOut:

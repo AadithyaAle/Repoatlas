@@ -158,7 +158,7 @@
       <div class="table-wrap"><table>
         <thead><tr><th>Component</th><th>Hosting</th><th>Responsibility</th></tr></thead>
         <tbody>
-          <tr><td>Next.js (App Router, TypeScript strict)</td><td>Vercel, root directory <code>frontend</code></td><td>UI: graph workspace (React Flow + dagre), Monaco code viewer, tour builder / player, dashboard. Talks to the API with a typed <code>openapi-fetch</code> client and TanStack Query.</td></tr>
+          <tr><td>Next.js (App Router, TypeScript strict)</td><td>Vercel, root directory <code>frontend</code></td><td>UI: graph workspace (React Flow; dagre for graphs up to 200 files, a linear-time layered layout above that), Monaco code viewer, tour builder / player, dashboard. Talks to the API with a typed <code>openapi-fetch</code> client and TanStack Query.</td></tr>
           <tr><td>FastAPI</td><td>Render web service built from <code>backend/Dockerfile</code></td><td>All business logic: ingestion, graph queries, blast radius, tours, progress, drift sync, dashboard analytics, optional AI.</td></tr>
           <tr><td>Embedded worker</td><td>Same process as the API</td><td>Runs the analysis pipeline for queued jobs (see <a href="#worker">below</a>).</td></tr>
           <tr><td>PostgreSQL 16</td><td>Supabase (local: Docker Compose)</td><td>System of record and durable job queue. Schema managed by Alembic.</td></tr>

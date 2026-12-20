@@ -9,9 +9,11 @@ import {
   Controls,
   MarkerType,
   MiniMap,
+  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useStore,
   type Edge,
   type NodeMouseHandler,
   type NodeTypes,
@@ -19,7 +21,7 @@ import {
 import { useTheme } from "next-themes";
 import * as React from "react";
 
-import { FileNode, fileNodeAriaLabel, type FileFlowNode } from "@/components/graph/file-node";
+import { FileNode, LOD_ZOOM, fileNodeAriaLabel, type FileFlowNode } from "@/components/graph/file-node";
 import { CYCLE_COLOR, depthColor } from "@/components/graph/graph-style";
 import { ROLE_META } from "@/components/graph/role-badge";
 import type { Graph, GraphNode, ImportKind } from "@/lib/api/types";
@@ -76,6 +78,13 @@ const FOCUS_DURATION_MS = 600;
 const EDGE_COLOR = "var(--muted-foreground)";
 const SELECTED_EDGE_COLOR = "var(--primary)";
 const LOOSE_KINDS: ReadonlySet<ImportKind> = new Set<ImportKind>(["dynamic", "type_only"]);
+/**
+ * Above this many edges, plain (un-highlighted) edges are hidden while zoomed out: thousands of
+ * hairline SVG paths render as an unreadable haze and cost most of the frame time. Highlighted
+ * edges (selection, blast radius, cycles) always render; zooming in brings the rest back.
+ */
+const DENSE_EDGE_THRESHOLD = 1500;
+const zoomedOutSelector = (s: { transform: [number, number, number] }) => s.transform[2] < LOD_ZOOM;
 
 function computeBaseLayout(
   graph: Graph,
@@ -124,6 +133,68 @@ function computeBaseLayout(
   return { nodes, edges, positions, folderColors };
 }
 
+/**
+ * Returns a function that swaps each freshly built item for the previous call's object with the
+ * same id when `same` says nothing changed, so React Flow and memoised node components skip it.
+ */
+function createReuser<T extends { id: string }>(same: (a: T, b: T) => boolean): (items: T[]) => T[] {
+  let previous = new Map<string, T>();
+  return (items) => {
+    const next = new Map<string, T>();
+    const result = items.map((item) => {
+      const prior = previous.get(item.id);
+      const kept = prior !== undefined && same(prior, item) ? prior : item;
+      next.set(item.id, kept);
+      return kept;
+    });
+    previous = next;
+    return result;
+  };
+}
+
+function sameFlowNode(a: FileFlowNode, b: FileFlowNode): boolean {
+  if (
+    a.position.x !== b.position.x ||
+    a.position.y !== b.position.y ||
+    a.zIndex !== b.zIndex ||
+    a.ariaLabel !== b.ariaLabel
+  ) {
+    return false;
+  }
+  const da = a.data;
+  const db = b.data;
+  return (
+    da.file === db.file &&
+    da.folderColor === db.folderColor &&
+    da.direction === db.direction &&
+    da.isSelected === db.isSelected &&
+    da.isDimmed === db.isDimmed &&
+    da.depth === db.depth &&
+    da.isHighlighted === db.isHighlighted &&
+    da.showCycle === db.showCycle
+  );
+}
+
+function sameFlowEdge(a: Edge, b: Edge): boolean {
+  const sa = a.style ?? {};
+  const sb = b.style ?? {};
+  const ma = typeof a.markerEnd === "object" ? a.markerEnd.color : a.markerEnd;
+  const mb = typeof b.markerEnd === "object" ? b.markerEnd.color : b.markerEnd;
+  return (
+    a.source === b.source &&
+    a.target === b.target &&
+    a.animated === b.animated &&
+    a.hidden === b.hidden &&
+    a.zIndex === b.zIndex &&
+    a.ariaLabel === b.ariaLabel &&
+    ma === mb &&
+    sa.stroke === sb.stroke &&
+    sa.strokeWidth === sb.strokeWidth &&
+    sa.strokeDasharray === sb.strokeDasharray &&
+    sa.opacity === sb.opacity
+  );
+}
+
 const subscribeNoop = () => () => {};
 
 /** `false` during SSR / hydration, `true` afterwards (avoids theme class mismatches). */
@@ -156,6 +227,7 @@ function GraphCanvasInner({
   const hydrated = useHydrated();
   const colorMode = hydrated && resolvedTheme === "light" ? "light" : "dark";
   const [ready, setReady] = React.useState(false);
+  const zoomedOut = useStore(zoomedOutSelector);
 
   // Layout only depends on the graph, the visible subset and the direction.
   const base = React.useMemo(
@@ -170,9 +242,13 @@ function GraphCanvasInner({
     [highlightKey],
   );
 
+  // Reuse the previous node object when nothing about it changed: React Flow (and the memoised
+  // FileNode) then skip it, so selecting a file re-renders a handful of nodes, not thousands.
+  const [reuseNodes] = React.useState(() => createReuser(sameFlowNode));
+  const [reuseEdges] = React.useState(() => createReuser(sameFlowEdge));
   const nodes = React.useMemo<FileFlowNode[]>(() => {
     const impactActive = impact !== null;
-    return base.nodes.map((file): FileFlowNode => {
+    const built = base.nodes.map((file): FileFlowNode => {
       const position = base.positions[file.path] ?? { x: 0, y: 0 };
       const impactDepth = impact?.[file.path];
       const depth =
@@ -200,7 +276,8 @@ function GraphCanvasInner({
         },
       };
     });
-  }, [base, direction, impact, selectedPath, highlightSet, showCycles]);
+    return reuseNodes(built);
+  }, [base, direction, impact, selectedPath, highlightSet, showCycles, reuseNodes]);
 
   const edges = React.useMemo<Edge[]>(() => {
     const impactActive = impact !== null;
@@ -209,7 +286,8 @@ function GraphCanvasInner({
       if (d !== undefined) return d;
       return impactActive && path === selectedPath ? 0 : null;
     };
-    return base.edges.map((edge): Edge => {
+    const thinOut = zoomedOut && base.edges.length > DENSE_EDGE_THRESHOLD;
+    const built = base.edges.map((edge): Edge => {
       const sourceDepth = depthOf(edge.source);
       const targetDepth = depthOf(edge.target);
       const onImpactPath =
@@ -232,6 +310,7 @@ function GraphCanvasInner({
         id: edge.id,
         source: edge.source,
         target: edge.target,
+        hidden: thinOut && !emphasized,
         animated: onImpactPath,
         focusable: false,
         selectable: false,
@@ -246,7 +325,8 @@ function GraphCanvasInner({
         },
       };
     });
-  }, [base, impact, selectedPath, showCycles]);
+    return reuseEdges(built);
+  }, [base, impact, selectedPath, showCycles, reuseEdges, zoomedOut]);
 
   // Centre on `focusPath` whenever it (or the layout) changes.
   React.useEffect(() => {
@@ -349,6 +429,14 @@ function GraphCanvasInner({
         aria-label="Dependency graph"
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
+        {zoomedOut && base.edges.length > DENSE_EDGE_THRESHOLD ? (
+          <Panel position="top-center" className="pointer-events-none">
+            <p className="rounded-md border bg-card/90 px-2.5 py-1 text-xs text-muted-foreground shadow-sm">
+              {base.edges.length.toLocaleString("en")} imports hidden while zoomed out. Select a
+              file or zoom in to see them.
+            </p>
+          </Panel>
+        ) : null}
         <Controls showInteractive={false} position="bottom-left" aria-label="Graph zoom controls" />
         <MiniMap<FileFlowNode>
           pannable

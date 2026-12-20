@@ -55,12 +55,16 @@ const LANGUAGE_LABELS: Record<string, string> = {
   python: "Python",
   typescript: "TypeScript",
   javascript: "JavaScript",
+  c: "C",
+  cpp: "C++",
 };
 
 const LANGUAGE_COLORS: Record<string, string> = {
   python: "bg-amber-500",
   typescript: "bg-sky-500",
   javascript: "bg-yellow-400",
+  c: "bg-slate-500",
+  cpp: "bg-pink-500",
 };
 
 export function languageLabel(language: string): string {

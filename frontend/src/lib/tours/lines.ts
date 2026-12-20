@@ -57,6 +57,8 @@ export function languageFromPath(path: string): Language {
   const lower = path.toLowerCase();
   if (lower.endsWith(".py") || lower.endsWith(".pyi")) return "python";
   if (/\.(m|c)?jsx?$/.test(lower)) return "javascript";
+  if (lower.endsWith(".c") || lower.endsWith(".h")) return "c";
+  if (/\.(cc|cpp|cxx|c\+\+|hh|hpp|hxx|h\+\+|ipp|inl|tpp|ixx|cppm)$/.test(lower)) return "cpp";
   return "typescript";
 }
 

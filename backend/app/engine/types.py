@@ -12,10 +12,12 @@ class Language(StrEnum):
     PYTHON = "python"
     JAVASCRIPT = "javascript"
     TYPESCRIPT = "typescript"
+    C = "c"
+    CPP = "cpp"
 
 
 class ImportKind(StrEnum):
-    STATIC = "static"  # import x from './a' / from a import b / import a
+    STATIC = "static"  # import x from './a' / from a import b / import a / #include "a.h"
     REEXPORT = "reexport"  # export * from './a' / export { x } from './a'
     DYNAMIC = "dynamic"  # import('./a')
     REQUIRE = "require"  # require('./a')

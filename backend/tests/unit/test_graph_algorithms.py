@@ -368,3 +368,17 @@ def test_compute_metrics() -> None:
     assert metrics["iso"].role is FileRole.ISOLATED
     assert metrics["x"].role is FileRole.LEAF
     assert sum(m.pagerank for m in metrics.values()) == pytest.approx(1.0, abs=1e-5)
+
+
+def test_reported_cycles_cover_every_scc_and_prefer_short_ones() -> None:
+    """A long ring with a short chord plus many tiny SCCs: the cap must not starve any group,
+    and the short chord cycle must be reported instead of only the ring."""
+    ring = [f"r{i:03d}" for i in range(400)]
+    pairs = [(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+    pairs.append(("r010", "r005"))  # short cycle r005..r010
+    for i in range(150):
+        pairs += [(f"p{i:03d}a", f"p{i:03d}b"), (f"p{i:03d}b", f"p{i:03d}a")]
+    report = detect_cycles(graph_of(pairs))
+    assert len(report.cycles) == MAX_REPORTED_CYCLES
+    assert ["r005", "r006", "r007", "r008", "r009", "r010"] in report.cycles
+    assert report.cycles == sorted(report.cycles)

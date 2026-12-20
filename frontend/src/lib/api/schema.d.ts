@@ -821,7 +821,7 @@ export interface components {
          * Language
          * @enum {string}
          */
-        Language: "python" | "javascript" | "typescript";
+        Language: "python" | "javascript" | "typescript" | "c" | "cpp";
         /** MetaOut */
         MetaOut: {
             /** Ai Enabled */

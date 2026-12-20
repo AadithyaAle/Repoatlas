@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request, Response
 
 from app.api.deps import DbSession
 from app.schemas.atlas import AnalysisOut, BlastRadiusOut, FileContentOut, GraphOut
@@ -20,8 +20,20 @@ async def get_analysis(analysis_id: uuid.UUID, db: DbSession) -> ApiResponse[Ana
     response_model=ApiResponse[GraphOut],
     summary="Dependency graph (409 ANALYSIS_NOT_READY until COMPLETED)",
 )
-async def get_graph(analysis_id: uuid.UUID, db: DbSession) -> ApiResponse[GraphOut]:
-    return ok(await analysis_query_service.get_graph(db, analysis_id))
+async def get_graph(analysis_id: uuid.UUID, db: DbSession, request: Request) -> Response:
+    payload = await analysis_query_service.get_graph_payload(db, analysis_id)
+    headers = {
+        "ETag": payload.etag,
+        # Revalidate every time (a forced re-run changes the graph) but never re-download.
+        "Cache-Control": "private, no-cache",
+        "Vary": "Accept-Encoding",
+    }
+    if payload.etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        headers["Content-Encoding"] = "gzip"  # GZipMiddleware leaves encoded bodies alone
+        return Response(payload.gzipped, media_type="application/json", headers=headers)
+    return Response(payload.raw, media_type="application/json", headers=headers)
 
 
 @router.get(

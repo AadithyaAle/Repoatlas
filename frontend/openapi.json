@@ -1536,7 +1536,9 @@
         "enum": [
           "python",
           "javascript",
-          "typescript"
+          "typescript",
+          "c",
+          "cpp"
         ],
         "title": "Language",
         "type": "string"

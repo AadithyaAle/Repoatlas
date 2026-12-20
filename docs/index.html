@@ -170,7 +170,7 @@
       <p>Onboarding onto an unfamiliar codebase is slow. Newcomers grep for entry points, guess which modules are load-bearing and read wiki pages that were accurate three refactors ago. Documentation lives <em>next to</em> code instead of <em>on</em> it, so it silently goes stale the moment someone moves a function.</p>
       <p>RepoAtlas attacks both halves of the problem:</p>
       <ul>
-        <li><strong>Structure you can see.</strong> Imports are extracted from real syntax trees (Python <code>ast</code>, tree-sitter for JavaScript/TypeScript), resolved to files and rendered as an explorable graph, with roles, cycles and centrality computed by deterministic graph algorithms.</li>
+        <li><strong>Structure you can see.</strong> Imports are extracted from real syntax trees (Python <code>ast</code>, tree-sitter for JavaScript/TypeScript and C/C++), resolved to files and rendered as an explorable graph, with roles, cycles and centrality computed by deterministic graph algorithms.</li>
         <li><strong>Docs that can't rot unnoticed.</strong> Every tour step stores the exact lines it explains plus a SHA-256 fingerprint. A one-click <em>Sync &amp; verify</em> re-checks every step against the latest commit, auto-fixes steps whose code merely moved and flags the ones that really changed.</li>
       </ul>
       <div class="cards two">

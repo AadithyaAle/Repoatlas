@@ -20,6 +20,7 @@ Json = dict[str, Any]
 _TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/")
 _TEST_FILE = re.compile(
     r"(^test_.*\.py$)|(_test\.py$)|(\.(test|spec)\.[cm]?[jt]sx?$)|(^conftest\.py$)"
+    r"|(^tests?_.*\.(c|cc|cpp|cxx)$)|(_(unit)?tests?\.(c|cc|cpp|cxx)$)"
 )
 _RISK_CANDIDATES = 200  # blast radius is O(V+E) per file; only score the likeliest files
 _ROLE_HINTS: dict[FileRole, str] = {
@@ -52,7 +53,7 @@ def _stem(path: str) -> str:
     for suffix in (".test", ".spec"):
         base = base.replace(suffix, "")
     stem = posixpath.splitext(base)[0]
-    stem = stem.removeprefix("test_").removesuffix("_test")
+    stem = stem.removeprefix("test_").removesuffix("_unittest").removesuffix("_test")
     return "" if stem in {"index", "__init__", "main", "conftest"} else stem.lower()
 
 

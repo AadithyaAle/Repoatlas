@@ -17,8 +17,14 @@ export type LayoutDirection = "LR" | "TB";
 export const NODE_WIDTH = 240;
 export const NODE_HEIGHT = 76;
 
-/** Graphs above this size use the cheaper `longest-path` ranker (network-simplex is O(n²)-ish). */
-const LARGE_GRAPH_THRESHOLD = 800;
+/**
+ * dagre is used up to this many connected nodes / edges (~100 ms at the limit). Above it,
+ * dagre's crossing minimisation over long-edge dummy nodes explodes (gemini-cli: 1,500 files /
+ * 6,000 imports took ~48 s on the main thread), so `fastLayered` takes over: same layered
+ * shape, a few milliseconds.
+ */
+export const DAGRE_MAX_NODES = 200;
+export const DAGRE_MAX_EDGES = 400;
 
 const SPACING: Record<LayoutDirection, { nodesep: number; ranksep: number }> = {
   LR: { nodesep: 28, ranksep: 110 },
@@ -85,7 +91,19 @@ export function layoutGraph(
   let height = 0;
 
   const connectedPaths = paths.filter((p) => connected.has(p));
-  if (connectedPaths.length > 0) {
+  const useDagre = connectedPaths.length <= DAGRE_MAX_NODES && uniqueEdges.length <= DAGRE_MAX_EDGES;
+  if (connectedPaths.length > 0 && !useDagre) {
+    const spacing = SPACING[options.direction];
+    const centres = fastLayered(connectedPaths, uniqueEdges, options.direction, spacing);
+    for (const path of connectedPaths) {
+      const c = centres.get(path) ?? { x: 0, y: 0 };
+      const x = Math.round(c.x - NODE_WIDTH / 2);
+      const y = Math.round(c.y - NODE_HEIGHT / 2);
+      positions[path] = { x, y };
+      width = Math.max(width, x + NODE_WIDTH);
+      height = Math.max(height, y + NODE_HEIGHT);
+    }
+  } else if (connectedPaths.length > 0) {
     const g = new DagreGraph<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: false, compound: false });
     const spacing = SPACING[options.direction];
     g.setGraph({
@@ -94,7 +112,7 @@ export function layoutGraph(
       ranksep: spacing.ranksep,
       marginx: 0,
       marginy: 0,
-      ranker: connectedPaths.length > LARGE_GRAPH_THRESHOLD ? "longest-path" : "network-simplex",
+      ranker: "network-simplex",
     });
     g.setDefaultEdgeLabel(() => ({}));
     for (const path of connectedPaths) {
@@ -135,6 +153,156 @@ export function layoutGraph(
   }
 
   return { positions, width, height };
+}
+
+/**
+ * Linear-time layered layout for big graphs (Sugiyama-style without dummy nodes):
+ * 1. break cycles by dropping DFS back edges (only for ranking),
+ * 2. longest-path ranks (importer before imported, like dagre),
+ * 3. order each rank by folder then path, refined by a few barycenter sweeps,
+ * 4. place nodes at their neighbours' mean cross-axis position, then push overlaps apart.
+ * React Flow draws edges straight between nodes, so long edges need no dummy nodes.
+ * Deterministic for a given (sorted) input. Returns node centres.
+ */
+function fastLayered(
+  paths: readonly string[],
+  edges: readonly LayoutEdge[],
+  direction: LayoutDirection,
+  spacing: { nodesep: number; ranksep: number },
+): Map<string, XYPosition> {
+  const n = paths.length;
+  const id = new Map<string, number>();
+  paths.forEach((p, i) => id.set(p, i));
+  const out: number[][] = Array.from({ length: n }, () => []);
+  const inc: number[][] = Array.from({ length: n }, () => []);
+  for (const e of edges) {
+    const s = id.get(e.source);
+    const t = id.get(e.target);
+    if (s === undefined || t === undefined) continue;
+    out[s]!.push(t);
+    inc[t]!.push(s);
+  }
+
+  // 1. Back edges via iterative DFS (0 = new, 1 = on stack, 2 = done).
+  const state = new Uint8Array(n);
+  const back = new Set<number>(); // encoded s * n + t
+  for (let root = 0; root < n; root++) {
+    if (state[root] !== 0) continue;
+    const stack: [number, number][] = [[root, 0]];
+    state[root] = 1;
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!;
+      const [v, i] = top;
+      const targets = out[v]!;
+      if (i < targets.length) {
+        top[1] = i + 1;
+        const w = targets[i]!;
+        if (state[w] === 0) {
+          state[w] = 1;
+          stack.push([w, 0]);
+        } else if (state[w] === 1) {
+          back.add(v * n + w);
+        }
+      } else {
+        state[v] = 2;
+        stack.pop();
+      }
+    }
+  }
+
+  // 2. Longest-path ranks over the DAG (Kahn's algorithm).
+  const indeg = new Int32Array(n);
+  for (let s = 0; s < n; s++) for (const t of out[s]!) if (!back.has(s * n + t)) indeg[t]!++;
+  const rank = new Int32Array(n);
+  const queue: number[] = [];
+  for (let v = 0; v < n; v++) if (indeg[v] === 0) queue.push(v);
+  for (let head = 0; head < queue.length; head++) {
+    const s = queue[head]!;
+    for (const t of out[s]!) {
+      if (back.has(s * n + t)) continue;
+      if (rank[s]! + 1 > rank[t]!) rank[t] = rank[s]! + 1;
+      if (--indeg[t]! === 0) queue.push(t);
+    }
+  }
+  // Pull sources towards what they import so entry points don't all pile up in rank 0.
+  for (let k = queue.length - 1; k >= 0; k--) {
+    const v = queue[k]!;
+    if (inc[v]!.length > 0 || out[v]!.length === 0) continue;
+    let min = Infinity;
+    for (const t of out[v]!) if (!back.has(v * n + t)) min = Math.min(min, rank[t]!);
+    if (Number.isFinite(min) && min - 1 > rank[v]!) rank[v] = min - 1;
+  }
+
+  // 3. Order within ranks.
+  let maxRank = 0;
+  for (let v = 0; v < n; v++) maxRank = Math.max(maxRank, rank[v]!);
+  const layers: number[][] = Array.from({ length: maxRank + 1 }, () => []);
+  const folderKey = paths.map((p) => topLevelFolder(p));
+  const initial = Array.from({ length: n }, (_, v) => v).sort(
+    (a, b) => compareStrings(folderKey[a]!, folderKey[b]!) || a - b,
+  );
+  for (const v of initial) layers[rank[v]!]!.push(v);
+  const pos = new Float64Array(n);
+  const setPositions = () => {
+    for (const layer of layers) layer.forEach((v, i) => (pos[v] = layer.length > 1 ? i / (layer.length - 1) : 0.5));
+  };
+  setPositions();
+  const sweep = (neighbours: number[][]) => {
+    for (const layer of layers) {
+      const bary = new Map<number, number>();
+      for (const v of layer) {
+        const list = neighbours[v]!;
+        if (list.length === 0) bary.set(v, pos[v]!);
+        else {
+          let sum = 0;
+          for (const w of list) sum += pos[w]!;
+          bary.set(v, sum / list.length);
+        }
+      }
+      layer.sort((a, b) => bary.get(a)! - bary.get(b)! || pos[a]! - pos[b]!);
+      layer.forEach((v, i) => (pos[v] = layer.length > 1 ? i / (layer.length - 1) : 0.5));
+    }
+  };
+  for (let i = 0; i < 4; i++) sweep(i % 2 === 0 ? inc : out);
+
+  // 4. Cross-axis coordinates: aim at neighbours' mean, keep order, no overlaps.
+  const crossSize = direction === "LR" ? NODE_HEIGHT : NODE_WIDTH;
+  const mainSize = direction === "LR" ? NODE_WIDTH : NODE_HEIGHT;
+  const cell = crossSize + spacing.nodesep;
+  const tallest = Math.max(...layers.map((l) => l.length));
+  const cross = new Float64Array(n);
+  for (const layer of layers) {
+    const offset = ((tallest - layer.length) * cell) / 2;
+    layer.forEach((v, i) => (cross[v] = offset + i * cell + crossSize / 2));
+  }
+  for (let iter = 0; iter < 3; iter++) {
+    for (const layer of layers) {
+      const desired = layer.map((v) => {
+        const list = [...inc[v]!, ...out[v]!];
+        if (list.length === 0) return cross[v]!;
+        let sum = 0;
+        for (const w of list) sum += cross[w]!;
+        return (cross[v]! + sum / list.length) / 2;
+      });
+      // forward pass keeps the minimum gap, backward pass re-centres the block.
+      for (let i = 1; i < desired.length; i++) desired[i] = Math.max(desired[i]!, desired[i - 1]! + cell);
+      for (let i = desired.length - 2; i >= 0; i--) {
+        desired[i] = Math.min(desired[i]!, desired[i + 1]! - cell);
+      }
+      layer.forEach((v, i) => (cross[v] = desired[i]!));
+    }
+  }
+  let minCross = Infinity;
+  for (let v = 0; v < n; v++) minCross = Math.min(minCross, cross[v]!);
+  const shift = crossSize / 2 - minCross;
+
+  const centres = new Map<string, XYPosition>();
+  for (let v = 0; v < n; v++) {
+    const main = rank[v]! * (mainSize + spacing.ranksep) + mainSize / 2;
+    const c = cross[v]! + shift;
+    centres.set(paths[v]!, direction === "LR" ? { x: main, y: c } : { x: c, y: main });
+  }
+  return centres;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -238,7 +406,7 @@ export const DEFAULT_FILTERS: GraphFilters = {
 
 const TEST_DIR_RE = /(^|\/)(tests?|__tests__|__mocks__|spec|specs|e2e|testing)\//i;
 const TEST_FILE_RE =
-  /(^|\/)(test_[^/]*\.py|[^/]*_test\.py|conftest\.py|[^/]*\.(test|spec)\.[cm]?[jt]sx?)$/i;
+  /(^|\/)(test_[^/]*\.py|[^/]*_test\.py|conftest\.py|[^/]*\.(test|spec)\.[cm]?[jt]sx?|[^/]*_(unit)?tests?\.(c|cc|cpp|cxx)|tests?_[^/]*\.(c|cc|cpp|cxx))$/i;
 
 /** Heuristic: is this a test / fixture file? */
 export function isTestPath(path: string): boolean {

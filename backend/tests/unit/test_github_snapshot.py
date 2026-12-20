@@ -99,13 +99,16 @@ def test_captures_config_files_outside_skipped_dirs() -> None:
                 "tsconfig.json": b'{"compilerOptions": {}}',
                 "packages/web/tsconfig.app.json": b"{}",
                 "jsconfig.json": b"{}",
+                "packages/web/package.json": b'{"name": "web"}',
                 "node_modules/x/tsconfig.json": b"{}",
+                "node_modules/x/package.json": b"{}",
                 "index.ts": b"1",
             }
         )
     )
     assert list(snap.config_files) == [
         "jsconfig.json",
+        "packages/web/package.json",
         "packages/web/tsconfig.app.json",
         "tsconfig.json",
     ]
@@ -140,3 +143,15 @@ def test_corrupt_archive_maps_to_github_unavailable() -> None:
     with pytest.raises(AppError) as exc:
         extract(b"not a tarball")
     assert exc.value.code == ErrorCode.GITHUB_UNAVAILABLE
+
+
+def test_truncation_keeps_application_code_before_tests() -> None:
+    files = {
+        "src/app.ts": b"1",
+        "src/app.test.ts": b"1",
+        "tests/test_api.py": b"1",
+        "deep/a/b/c/d/main.c": b"1",
+        "src/util_test.cc": b"1",
+    }
+    snap = extract(make_tar(files), max_files=2)
+    assert list(snap.sources) == ["deep/a/b/c/d/main.c", "src/app.ts"]

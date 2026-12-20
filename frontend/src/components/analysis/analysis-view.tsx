@@ -38,7 +38,7 @@ import {
 import { toApiError } from "@/lib/api/errors";
 import { queryKeys, useAnalysis, useAnalyzeRepo } from "@/lib/api/hooks";
 import type { Analysis } from "@/lib/api/types";
-import { formatNumber, shortSha } from "@/lib/utils";
+import { formatCycleCount, formatNumber, shortSha } from "@/lib/utils";
 
 function AnalysisHeader({ analysis }: { analysis: Analysis }) {
   const repo = analysis.repository;
@@ -89,7 +89,7 @@ function CompletedStats({ analysis }: { analysis: Analysis }) {
   const stats = [
     { icon: FileCode2, label: "Files", value: formatNumber(analysis.analyzed_files) },
     { icon: Network, label: "Imports", value: formatNumber(analysis.edge_count) },
-    { icon: RefreshCcw, label: "Cycles", value: formatNumber(analysis.cycle_count) },
+    { icon: RefreshCcw, label: "Cycles", value: formatCycleCount(analysis.cycle_count) },
     { icon: ExternalLink, label: "External imports", value: formatNumber(analysis.external_imports) },
   ];
   return (
