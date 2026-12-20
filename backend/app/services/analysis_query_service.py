@@ -8,8 +8,6 @@ browsers revalidate with a 304 instead of downloading it again.
 
 import gzip
 import uuid
-from collections import OrderedDict
-from dataclasses import dataclass
 
 from pydantic_core import to_json
 from sqlalchemy import select
@@ -21,52 +19,16 @@ from app.engine.graph_algorithms import blast_radius, risk_level
 from app.schemas.atlas import BlastRadiusOut, FileContentOut
 from app.services import graph_service, serializers
 
-_GRAPH_CACHE_BYTES = 64 * 1024 * 1024  # raw + gzip bytes kept in memory across analyses
 _GZIP_LEVEL = 6  # ~same ratio as 9 on JSON at a third of the CPU
 
 
-@dataclass(frozen=True, slots=True)
-class GraphPayload:
-    etag: str
-    raw: bytes  # JSON of the `ApiResponse[GraphOut]` envelope
-    gzipped: bytes
-
-    @property
-    def size(self) -> int:
-        return len(self.raw) + len(self.gzipped)
-
-
-_graph_cache: OrderedDict[uuid.UUID, GraphPayload] = OrderedDict()
-_graph_cache_bytes = 0
-
-
-def _cache_put(analysis_id: uuid.UUID, payload: GraphPayload) -> None:
-    global _graph_cache_bytes
-    invalidate_graph(analysis_id)
-    if payload.size > _GRAPH_CACHE_BYTES:
-        return
-    _graph_cache[analysis_id] = payload
-    _graph_cache_bytes += payload.size
-    while _graph_cache_bytes > _GRAPH_CACHE_BYTES:
-        _, evicted = _graph_cache.popitem(last=False)
-        _graph_cache_bytes -= evicted.size
-
-
-def invalidate_graph(analysis_id: uuid.UUID) -> None:
-    global _graph_cache_bytes
-    old = _graph_cache.pop(analysis_id, None)
-    if old is not None:
-        _graph_cache_bytes -= old.size
-
-
-async def get_graph_payload(db: AsyncSession, analysis_id: uuid.UUID) -> GraphPayload:
+async def get_graph_payload(db: AsyncSession, analysis_id: uuid.UUID) -> graph_service.GraphPayload:
     """Serialized graph envelope for a COMPLETED analysis (cached; see module docstring)."""
     analysis = await graph_service.get_completed_analysis(db, analysis_id)
     stamp = analysis.finished_at.timestamp() if analysis.finished_at else 0
     etag = f'W/"graph-{analysis.id}-{stamp:.6f}"'
-    cached = _graph_cache.get(analysis_id)
-    if cached is not None and cached.etag == etag:
-        _graph_cache.move_to_end(analysis_id)
+    cached = graph_service.cached_graph_payload(analysis_id, etag)
+    if cached is not None:
         return cached
 
     # Plain column tuples: no ORM identity map / attribute instrumentation for ~10k rows.
@@ -133,8 +95,10 @@ async def get_graph_payload(db: AsyncSession, analysis_id: uuid.UUID) -> GraphPa
         "error": None,
     }
     raw = to_json(envelope)
-    payload = GraphPayload(etag=etag, raw=raw, gzipped=gzip.compress(raw, _GZIP_LEVEL, mtime=0))
-    _cache_put(analysis_id, payload)
+    payload = graph_service.GraphPayload(
+        etag=etag, raw=raw, gzipped=gzip.compress(raw, _GZIP_LEVEL, mtime=0)
+    )
+    graph_service.cache_graph_payload(analysis_id, payload)
     return payload
 
 
