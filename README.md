@@ -77,7 +77,7 @@ already computed.
 | **Architecture report export** | One click in the graph toolbar downloads an `ARCHITECTURE.md`: summary metrics, a Mermaid diagram of the most central files, the riskiest files (same reverse-BFS formulas as the API), roles, cycles and commit-pinned permalinks. Generated in the browser. | [`architecture-report.ts`](frontend/src/lib/report/architecture-report.ts), [`export-report-button.tsx`](frontend/src/components/graph/export-report-button.tsx) |
 | **Dashboard** | Repository analytics (roles, languages, riskiest files), tour health with sync history, trainee progress and first-try accuracy, and your own learning progress. | [`dashboard_service.py`](backend/app/services/dashboard_service.py), [`frontend/src/components/dashboard`](frontend/src/components/dashboard) |
 | **AI step drafts (optional)** | Draft a step title, explanation and checkpoint for a pinned range, grounded in the file's role, imports, dependents and blast radius. Output is schema-validated, cached and rate-limited. | [`ai_service.py`](backend/app/services/ai_service.py) |
-| **Agent interface (MCP)** | Coding agents (Claude Code, Cursor, etc.) query the same engine over MCP against a **local checkout, uncommitted changes included**: repo overview, file context, blast radius, tests to run, symbol search and a `check_change` gate (new cycles, imports of deleted files, syntax errors). Compact JSON with capped lists, read-only, never executes repo code. | [`backend/app/mcp_server`](backend/app/mcp_server) |
+| **Agent interface (MCP)** | Coding agents (Claude Code, Cursor, etc.) query the same engine over MCP against a **local checkout, uncommitted changes included**: repo overview, file context, blast radius, tests to run, symbol search and a `check_change` gate (new cycles, imports of deleted files, syntax errors), lint and cleanup suggestions and stack-trace lookup. Compact JSON with capped lists, read-only, never executes repo code. | [`backend/app/mcp_server`](backend/app/mcp_server) |
 
 ### Core algorithms at a glance
 
@@ -187,7 +187,7 @@ cd frontend && npm run lint && npm run typecheck && npm run test && npm run buil
 
 RepoAtlas ships a read-only [MCP](https://modelcontextprotocol.io) server so agents learn a codebase
 from a few compact tool calls instead of reading files. It indexes the local working tree (respecting
-`.gitignore`), so it works on any Python/JS/TS repo, not only this one. Requires `uv` and `git`.
+`.gitignore`), so it works on any Python, JS/TS or C/C++ repo, not only this one. Requires `uv` and `git`.
 
 ```bash
 # Claude Code: register for the repository you are working in
@@ -217,9 +217,15 @@ Also provided: resources `repoatlas://guide`, `repoatlas://overview` and `repoat
 `onboard` and `safe_change`.
 
 **Suggestions only.** The cleanup and debugging tools never apply a fix or run a linter. They cover
-Python, JavaScript and TypeScript, respect `# noqa` and `eslint-disable` comments, and mark what static
-analysis cannot prove (unused exports and files) as `info`. Silence a deliberate case with a
-`repoatlas-ignore: <rule>` comment on or above the line.
+Python, JavaScript and TypeScript, respect `# noqa`, `eslint-disable-line` and
+`eslint-disable-next-line` comments, and mark what static analysis cannot prove (unused exports and
+files) as `info`. Silence a deliberate case with a `repoatlas-ignore: <rule>` comment on or above the
+line. [All rules](https://aadithyaale.github.io/Repoatlas/mcp.html#lint).
+
+**What `check_change` compares.** The working tree (staged, unstaged and untracked files) with one
+commit, `HEAD` unless you pass `base`. New cycles, new syntax errors and imports of deleted files
+`fail`. New lint findings of severity `error` or `warning` only `warn`, and findings that were already
+there are left out. [Details](https://aadithyaale.github.io/Repoatlas/mcp.html#check-change).
 
 **Token budget.** Every tool answer is one page of at most about 1,500 tokens (estimated from its
 size). Change it with `--max-tokens` (300 to 4,000) or `REPOATLAS_MAX_TOKENS`; each tool also has a
@@ -229,6 +235,7 @@ and `more_available` gives the `offset` of the next page.
 **Never touches your project.** The server edits no files and runs only a fixed list of
 read-only git commands, so it never stages, commits, fetches or refreshes `.git/index`. The one exception is the
 codebase map below, which is off by default.
+[How it works with git](https://aadithyaale.github.io/Repoatlas/mcp.html#git).
 
 **Codebase map.** So agents need not call tools every session, RepoAtlas can write one overview file,
 `.repoatlas/MAP.md` (at most 6 KB, only rewritten when the import graph changes, never over a file it

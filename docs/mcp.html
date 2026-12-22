@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MCP server for agents · RepoAtlas Docs</title>
-  <meta name="description" content="Set up the RepoAtlas MCP server for Claude Code, Cursor, VS Code, Codex and other agents: a configuration builder, the tools, the size-capped codebase map, fallbacks and the security model.">
+  <meta name="description" content="Set up the RepoAtlas MCP server for Claude Code, Cursor, VS Code, Codex and other agents: a configuration builder, the tools, git and lint behaviour, the size-capped codebase map, fallbacks and the security model.">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://aadithyaale.github.io/Repoatlas/mcp.html">
@@ -145,7 +145,7 @@
       </div>
 
       <h2 id="tools">Tools</h2>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>Tool</th><th>When to call it</th></tr></thead>
         <tbody>
           <tr><td><code>repo_overview</code></td><td>Once per session: languages, layout, entry points, core files, riskiest files, cycles, and whether the codebase map is fresh.</td></tr>
@@ -153,17 +153,87 @@
           <tr><td><code>get_file_context</code></td><td>Before editing a file: role, imports, dependents, risk, symbols, tests and a hint.</td></tr>
           <tr><td><code>blast_radius</code></td><td>Files impacted by changing a set of paths, by import depth, plus tests to run.</td></tr>
           <tr><td><code>find_tests_for</code></td><td>Tests that cover a set of paths.</td></tr>
-          <tr><td><code>check_change</code></td><td>After editing: diff the working tree against a git ref. Returns <code>pass</code>, <code>warn</code> or <code>fail</code> with reasons, plus the lint findings the edit introduced. Older findings are left out, and findings alone never fail the check.</td></tr>
+          <tr><td><code>check_change</code></td><td>After editing: diff the working tree against a git ref. Returns <code>pass</code>, <code>warn</code> or <code>fail</code> with reasons, plus the lint findings the edit introduced. <a href="#check-change">What it compares</a>.</td></tr>
           <tr><td><code>debug_error</code></td><td>Paste a stack trace or error message: the failing code, frames in this repository, callers, tests and a likely cause.</td></tr>
-          <tr><td><code>get_findings</code></td><td>Lint suggestions by file, category or severity: dead code, unused imports, risky, async and leak patterns (Python, JavaScript, TypeScript).</td></tr>
+          <tr><td><code>get_findings</code></td><td>Lint suggestions by file, category or severity: dead code, unused imports, risky, async and leak patterns. <a href="#lint">All rules</a>.</td></tr>
           <tr><td><code>suggest_cleanup_tasks</code></td><td>Files most worth cleaning up, ranked by severity and number of dependents.</td></tr>
           <tr><td><code>propose_rule</code></td><td>Draft Ruff or ESLint config that stops a finding from coming back. Text only.</td></tr>
           <tr><td><code>codebase_map</code></td><td>Status of <code>.repoatlas/MAP.md</code>; with <code>write: true</code> it refreshes the map when map writes are allowed.</td></tr>
         </tbody>
-      </table>
+      </table></div>
       <p>Also available: resources <code>repoatlas://guide</code>, <code>repoatlas://overview</code> and <code>repoatlas://map</code>, and prompts <code>onboard</code> and <code>safe_change</code>.</p>
 
-      <p>The cleanup and debugging tools only suggest: they never apply a fix or run a linter. They respect <code># noqa</code> and <code>eslint-disable</code> comments, and mark what static analysis cannot prove (unused exports and files) as <code>info</code>. Silence a deliberate case with a <code>repoatlas-ignore: &lt;rule&gt;</code> comment on or above the line.</p>
+      <h2 id="answers">Answer size and paging</h2>
+      <p>Every tool answer is one page of compact JSON that fits a token budget: about 1,500 tokens by default, estimated from its size.</p>
+      <ul>
+        <li><strong>Change the budget</strong> with <code>--max-tokens</code> (300 to 4,000) or <code>REPOATLAS_MAX_TOKENS</code>. Each tool also has a fixed ceiling, from 500 tokens for <code>propose_rule</code> to 4,000 for <code>repo_overview</code>, that the option cannot raise.</li>
+        <li><strong>See what was left out.</strong> <code>&lt;key&gt;_more</code> counts the hidden items of a list. When <code>more_available</code> gives an <code>offset</code>, repeat the call with it to get the next page.</li>
+        <li><strong>Ask for less or more</strong> with <code>limit</code> (up to 100 items per list). A page that would exceed the budget is shortened and says so.</li>
+      </ul>
+
+      <h2 id="git">How it works with git</h2>
+      <p>The server reads your working tree and git's data. It never changes either: it does not stage, commit, check out, stash, fetch or push, and it does not refresh <code>.git/index</code>.</p>
+      <ul>
+        <li><strong>Which files it sees.</strong> Tracked files plus untracked files that <code>.gitignore</code> does not exclude, as they are on disk now. You do not need to commit or stage anything first.</li>
+        <li><strong>Which commands it runs.</strong> Only <code>rev-parse</code>, <code>ls-files</code>, <code>ls-tree</code>, <code>cat-file</code> and <code>diff-index</code>, plus one <code>git config</code> query that lists configured filters so they can be switched off. Any other command is refused in code. <code>git status</code> and <code>git diff</code> are left out because both can rewrite the index.</li>
+        <li><strong>No side effects from your configuration.</strong> Hooks, fsmonitor and clean/smudge filters (Git LFS, for example) are not run, and a partial clone does not download missing objects.</li>
+      </ul>
+
+      <h3 id="check-change">What <code>check_change</code> compares</h3>
+      <p>It compares the working tree with one commit, <code>HEAD</code> unless you pass <code>base</code>. Staged, unstaged and new untracked files all count. To review a whole branch, pass the commit it started from (<code>git merge-base main HEAD</code> prints it). With <code>base: "main"</code>, commits that landed on <code>main</code> after you branched also show up as differences. Ranges such as <code>main...HEAD</code> are not accepted.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Result</th><th>Reasons</th></tr></thead>
+        <tbody>
+          <tr><td><code>fail</code></td><td>A new import cycle, a file with new syntax errors, or a deleted file that remaining files imported at <code>base</code>.</td></tr>
+          <tr><td><code>warn</code></td><td>More unresolved internal imports than before, a file that became a <code>GOD_MODULE</code>, or a new lint finding of severity <code>error</code> or <code>warning</code>.</td></tr>
+          <tr><td><code>pass</code></td><td>None of the above. New <code>info</code> findings are still listed.</td></tr>
+        </tbody>
+      </table></div>
+      <p class="small"><strong>Known limitation:</strong> after you delete or rename a file, <code>imports_of_deleted_files</code> lists the files that imported it at <code>base</code>, even if you have already updated them. Check those files; if their imports are correct, the entry can be ignored.</p>
+
+      <h2 id="lint">How lint findings work</h2>
+      <p>RepoAtlas has its own small set of checks for Python, JavaScript and TypeScript. It does not run Ruff, ESLint or any other linter, does not read their configuration, and never applies a fix. Keep your own linter: these findings help an agent see problems early and do not replace it.</p>
+      <ol class="steps">
+        <li><code>suggest_cleanup_tasks</code> ranks the files most worth cleaning up.</li>
+        <li><code>get_findings</code> explains the findings. Filter with <code>path</code> (file or folder), <code>kind</code> (a category or rule from the table) and <code>severity</code> (the minimum to show).</li>
+        <li>You or your agent make the edit, then <code>check_change</code> reports what the edit introduced.</li>
+        <li><code>propose_rule</code> drafts configuration that keeps the problem from coming back: usually a Ruff or ESLint rule, or a pointer to mypy, vulture or knip. It returns text and writes nothing.</li>
+      </ol>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Rule</th><th>Category</th><th>Severity</th><th>Languages</th><th>What it reports</th></tr></thead>
+        <tbody>
+          <tr><td><code>unused-import</code></td><td><code>unused-import</code></td><td><code>warning</code></td><td>Python, JS/TS</td><td>An import nothing in the file uses</td></tr>
+          <tr><td><code>unused-symbol</code></td><td><code>dead-code</code></td><td><code>info</code></td><td>Python, JS/TS</td><td>A function, class or export whose name appears nowhere else in the indexed code</td></tr>
+          <tr><td><code>unused-file</code></td><td><code>dead-code</code></td><td><code>info</code></td><td>Python, JS/TS</td><td>A file with no imports either way that is never mentioned</td></tr>
+          <tr><td><code>unreachable-code</code></td><td><code>dead-code</code></td><td><code>warning</code></td><td>Python, JS/TS</td><td>Statements after <code>return</code>, <code>raise</code>, <code>throw</code>, <code>break</code> or <code>continue</code></td></tr>
+          <tr><td><code>bare-except</code></td><td><code>risky-pattern</code></td><td><code>warning</code></td><td>Python</td><td><code>except:</code> that does not re-raise</td></tr>
+          <tr><td><code>swallowed-error</code></td><td><code>risky-pattern</code></td><td><code>warning</code></td><td>Python, JS/TS</td><td>An exception caught and silently dropped</td></tr>
+          <tr><td><code>mutable-default</code></td><td><code>risky-pattern</code></td><td><code>warning</code></td><td>Python</td><td>A list, dict or set as a default argument</td></tr>
+          <tr><td><code>dynamic-eval</code></td><td><code>risky-pattern</code></td><td><code>error</code></td><td>Python, JS/TS</td><td><code>eval</code>, <code>exec</code> or <code>new Function</code> on a computed value</td></tr>
+          <tr><td><code>shell-injection</code></td><td><code>risky-pattern</code></td><td><code>error</code></td><td>Python</td><td><code>subprocess</code> with <code>shell=True</code> and a computed command</td></tr>
+          <tr><td><code>tls-verify-off</code></td><td><code>risky-pattern</code></td><td><code>error</code></td><td>Python</td><td><code>verify=False</code> in <code>requests</code> or <code>httpx</code> calls</td></tr>
+          <tr><td><code>request-no-timeout</code></td><td><code>risky-pattern</code></td><td><code>warning</code></td><td>Python</td><td>A <code>requests</code> call without <code>timeout</code></td></tr>
+          <tr><td><code>raw-html</code></td><td><code>risky-pattern</code></td><td><code>warning</code></td><td>JS/TS</td><td>A computed value assigned to <code>innerHTML</code> or <code>outerHTML</code></td></tr>
+          <tr><td><code>debugger-left</code></td><td><code>risky-pattern</code></td><td><code>error</code></td><td>Python, JS/TS</td><td><code>breakpoint()</code>, <code>pdb.set_trace()</code> or <code>debugger</code> left in</td></tr>
+          <tr><td><code>dangling-task</code></td><td><code>async</code></td><td><code>error</code></td><td>Python</td><td>The result of <code>asyncio.create_task</code> is discarded</td></tr>
+          <tr><td><code>blocking-in-async</code></td><td><code>async</code></td><td><code>error</code></td><td>Python</td><td><code>time.sleep</code> or <code>requests</code> inside an async function</td></tr>
+          <tr><td><code>async-without-await</code></td><td><code>async</code></td><td><code>info</code></td><td>Python, JS/TS</td><td>An async function that never awaits</td></tr>
+          <tr><td><code>async-promise-executor</code></td><td><code>async</code></td><td><code>error</code></td><td>JS/TS</td><td><code>new Promise(async ...)</code></td></tr>
+          <tr><td><code>interval-never-cleared</code></td><td><code>leak</code></td><td><code>warning</code></td><td>JS/TS</td><td>A <code>setInterval</code> id is discarded</td></tr>
+          <tr><td><code>effect-without-cleanup</code></td><td><code>leak</code></td><td><code>warning</code></td><td>JS/TS</td><td>A React effect adds a listener or interval and returns no cleanup</td></tr>
+        </tbody>
+      </table></div>
+      <p><code>error</code> is very likely a bug or a security risk, <code>warning</code> should be fixed, and <code>info</code> needs checking first because static analysis cannot prove it.</p>
+
+      <h3 id="new-findings">Only what your edit introduced</h3>
+      <p><code>check_change</code> compares findings at <code>base</code> with findings now and lists the difference as <code>new_findings</code>. Problems that were already there are left out, also when their line moved, was rewritten in place or went to another file. When it is unsure, it treats a finding as old. An edit can also leave dead code in a file you did not touch, and that is reported too when both versions could be read in full.</p>
+
+      <h3 id="suppress">Silence a deliberate case</h3>
+      <ul>
+        <li><code>repoatlas-ignore: &lt;rule&gt;</code> in a comment on the line or the line above. Without a rule name it silences every rule there.</li>
+        <li><code># noqa</code> on the line, bare or with the matching Ruff code, such as <code># noqa: F401</code>.</li>
+        <li><code>eslint-disable-line</code> and <code>eslint-disable-next-line</code>, bare or with the matching ESLint rule. File-wide <code>/* eslint-disable */</code> comments are not recognised.</li>
+      </ul>
 
       <h2 id="codebase-map">The codebase map: skip tool calls entirely</h2>
       <p>Most sessions start with the same question: what is in this repository? Instead of asking the server every time, RepoAtlas can write the answer once to <code>.repoatlas/MAP.md</code>, a Markdown overview of at most 6 KB with the layout, core files, entry points, risky files, god modules, cycles and possibly unused files. Agents read that one file and only reach for the tools when they need more.</p>
@@ -185,7 +255,7 @@
       <p>Commit the map if your team wants it, or add <code>.repoatlas/</code> to <code>.gitignore</code> to keep it local. <code>check_change</code> ignores it either way.</p>
 
       <h2 id="fallbacks">Graceful fallbacks</h2>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>Situation</th><th>What happens</th></tr></thead>
         <tbody>
           <tr><td>MCP SDK not installed</td><td>The server exits with the install command and suggests <code>--write-map</code>, which needs no SDK.</td></tr>
@@ -195,7 +265,7 @@
           <tr><td>Huge, binary or non-UTF-8 files</td><td>Skipped and reported, never sent to the agent.</td></tr>
           <tr><td>Bad path or git ref</td><td>A short tool error with <code>did_you_mean</code> suggestions, never a crash.</td></tr>
         </tbody>
-      </table>
+      </table></div>
 
       <h2 id="security">Security model</h2>
       <ul>
