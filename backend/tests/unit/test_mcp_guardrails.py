@@ -28,6 +28,10 @@ CALLS: list[tuple[str, dict[str, Any]]] = [
     ("find_symbol", {"query": "handler"}),
     ("check_change", {}),
     ("codebase_map", {"write": True}),
+    ("get_findings", {}),
+    ("suggest_cleanup_tasks", {}),
+    ("propose_rule", {"rule": "unused-import"}),
+    ("debug_error", {"error": 'File "pkg/core.py", line 1, in core_handler_000\nValueError: x'}),
 ]
 
 
@@ -244,7 +248,7 @@ async def test_fixed_cost_of_connecting_is_small(repo: Path) -> None:
     async with Client(build_server(Workspace(repo))) as client:
         tools = (await client.list_tools()).tools
     schemas = "".join(t.model_dump_json(exclude_none=True, by_alias=True) for t in tools)
-    assert estimate_tokens(schemas + INSTRUCTIONS) < 2_000
+    assert estimate_tokens(schemas + INSTRUCTIONS) < 2_200
 
 
 def test_render_holds_the_cap_on_hostile_data() -> None:

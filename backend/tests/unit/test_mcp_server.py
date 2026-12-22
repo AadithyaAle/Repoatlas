@@ -159,6 +159,10 @@ async def test_server_tools_end_to_end(repo: Path) -> None:
             "find_symbol",
             "check_change",
             "codebase_map",
+            "get_findings",
+            "suggest_cleanup_tasks",
+            "propose_rule",
+            "debug_error",
         }
         result = await client.call_tool("repo_overview", {})
         overview = json.loads(result.content[0].text)  # type: ignore[union-attr]

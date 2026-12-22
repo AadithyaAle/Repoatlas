@@ -154,10 +154,16 @@
           <tr><td><code>blast_radius</code></td><td>Files impacted by changing a set of paths, by import depth, plus tests to run.</td></tr>
           <tr><td><code>find_tests_for</code></td><td>Tests that cover a set of paths.</td></tr>
           <tr><td><code>check_change</code></td><td>After editing: diff the working tree against a git ref. Returns <code>pass</code>, <code>warn</code> or <code>fail</code> with reasons.</td></tr>
+          <tr><td><code>debug_error</code></td><td>Paste a stack trace or error message: the failing code, frames in this repository, callers, tests and a likely cause.</td></tr>
+          <tr><td><code>get_findings</code></td><td>Lint suggestions by file, category or severity: dead code, unused imports, risky, async and leak patterns (Python, JavaScript, TypeScript).</td></tr>
+          <tr><td><code>suggest_cleanup_tasks</code></td><td>Files most worth cleaning up, ranked by severity and number of dependents.</td></tr>
+          <tr><td><code>propose_rule</code></td><td>Draft Ruff or ESLint config that stops a finding from coming back. Text only.</td></tr>
           <tr><td><code>codebase_map</code></td><td>Status of <code>.repoatlas/MAP.md</code>; with <code>write: true</code> it refreshes the map when map writes are allowed.</td></tr>
         </tbody>
       </table>
       <p>Also available: resources <code>repoatlas://guide</code>, <code>repoatlas://overview</code> and <code>repoatlas://map</code>, and prompts <code>onboard</code> and <code>safe_change</code>.</p>
+
+      <p>The cleanup and debugging tools only suggest: they never apply a fix or run a linter. They respect <code># noqa</code> and <code>eslint-disable</code> comments, and mark what static analysis cannot prove (unused exports and files) as <code>info</code>. Silence a deliberate case with a <code>repoatlas-ignore: &lt;rule&gt;</code> comment on or above the line.</p>
 
       <h2 id="codebase-map">The codebase map: skip tool calls entirely</h2>
       <p>Most sessions start with the same question: what is in this repository? Instead of asking the server every time, RepoAtlas can write the answer once to <code>.repoatlas/MAP.md</code>, a Markdown overview of at most 6 KB with the layout, core files, entry points, risky files, god modules, cycles and possibly unused files. Agents read that one file and only reach for the tools when they need more.</p>

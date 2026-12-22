@@ -14,6 +14,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.engine.findings import Finding, ScanCache, scan
 from app.engine.pipeline import analyze_sources
 from app.engine.source_filter import SKIP_DIRS, in_skipped_dir, is_config, is_source
 from app.engine.types import AnalysisResult
@@ -59,6 +60,8 @@ class Index:
     total_source_files: int
     truncated: bool  # more source files than `max_files`
     skipped: list[str] = field(default_factory=list)  # too large or not UTF-8 text
+    sources: dict[str, str] = field(default_factory=dict)  # text the analysis was built from
+    findings: list[Finding] | None = None  # filled on first use by `Workspace.findings`
 
 
 def _decode(raw: bytes) -> str | None:
@@ -97,6 +100,7 @@ def _build_index(
         total_source_files=count,
         truncated=count > max_files,
         skipped=skipped,
+        sources=sources,
     )
 
 
@@ -117,6 +121,7 @@ class Workspace:
         self._signature: tuple[tuple[str, int, int], ...] | None = None
         self._index: Index | None = None
         self._base_cache: dict[str, Index] = {}
+        self._scan_cache: ScanCache = {}
         self.is_git = self._git_ok("rev-parse", "--is-inside-work-tree")
 
     # ----------------------------------------------------------------- paths
@@ -304,6 +309,13 @@ class Workspace:
         self._index = _build_index(files, self.max_files, self.max_file_bytes, len(sources))
         self._signature = key
         return self._index
+
+    def findings(self) -> list[Finding]:
+        """Lint and cleanup findings of the working tree, computed on first use."""
+        index = self.index()
+        if index.findings is None:
+            index.findings = scan(index.result, index.sources, self._scan_cache)
+        return index.findings
 
     def base_index(self, base_sha: str) -> Index:
         """Analysis of the committed tree at `base_sha` (cached per SHA)."""

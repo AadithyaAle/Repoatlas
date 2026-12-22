@@ -208,9 +208,18 @@ Claude Code, Claude Desktop, Cursor, VS Code, Windsurf and Codex from your paths
 | `find_tests_for` | tests that cover a set of paths |
 | `check_change` | after editing: diff against a git ref, `pass` / `warn` / `fail` with reasons |
 | `codebase_map` | status of `.repoatlas/MAP.md`; `write: true` refreshes it when the server runs with `--allow-map-write` |
+| `debug_error` | paste a stack trace or error message: failing code, frames in this repo, callers, tests, likely cause |
+| `get_findings` | lint suggestions by file, category or severity: dead code, unused imports, risky, async and leak patterns |
+| `suggest_cleanup_tasks` | files most worth cleaning up, ranked by severity and number of dependents |
+| `propose_rule` | draft Ruff/ESLint config that stops a finding from coming back (text only) |
 
 Also provided: resources `repoatlas://guide`, `repoatlas://overview` and `repoatlas://map`, and prompts
 `onboard` and `safe_change`.
+
+**Suggestions only.** The cleanup and debugging tools never apply a fix or run a linter. They cover
+Python, JavaScript and TypeScript, respect `# noqa` and `eslint-disable` comments, and mark what static
+analysis cannot prove (unused exports and files) as `info`. Silence a deliberate case with a
+`repoatlas-ignore: <rule>` comment on or above the line.
 
 **Token budget.** Every tool answer is one page of at most about 1,500 tokens (estimated from its
 size). Change it with `--max-tokens` (300 to 4,000) or `REPOATLAS_MAX_TOKENS`; each tool also has a
