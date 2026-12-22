@@ -217,8 +217,8 @@ size). Change it with `--max-tokens` (300 to 4,000) or `REPOATLAS_MAX_TOKENS`; e
 fixed ceiling the flag cannot raise. Lists are capped by `limit`, a capped list reports `<key>_more`,
 and `more_available` gives the `offset` of the next page.
 
-**Never touches your project.** The server edits no files and runs only five read-only git plumbing
-commands, so it never stages, commits, fetches or refreshes `.git/index`. The one exception is the
+**Never touches your project.** The server edits no files and runs only a fixed list of
+read-only git commands, so it never stages, commits, fetches or refreshes `.git/index`. The one exception is the
 codebase map below, which is off by default.
 
 **Codebase map.** So agents need not call tools every session, RepoAtlas can write one overview file,

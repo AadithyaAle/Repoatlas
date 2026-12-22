@@ -25,6 +25,8 @@ _MAX_HASH_BYTES = 10_000_000
 # The only git commands this server can run. `git diff` and `git status` are left out on purpose:
 # both may rewrite `.git/index`, and `git diff` can run filters and diff drivers from the config.
 _GIT_READ_ONLY = frozenset({"rev-parse", "ls-files", "ls-tree", "cat-file", "diff-index"})
+# `git config` can write, so only this exact query is allowed.
+_GIT_LIST_FILTERS = ("config", "--null", "--name-only", "--get-regexp", r"^filter\.")
 # Inherited GIT_* variables can point git at another repository or index, or make it write trace
 # files, so only the ones that locate git and its configuration are kept.
 _GIT_ENV_KEPT = re.compile(
@@ -138,8 +140,29 @@ class Workspace:
         return norm
 
     # ------------------------------------------------------------------- git
-    def _git(self, *args: str, stdin: bytes | None = None) -> bytes:
-        if not args or args[0] not in _GIT_READ_ONLY:
+    def _filters_off(self) -> dict[str, str]:
+        """Variables that blank every configured clean/smudge filter. `diff-index` re-reads a file
+        as new as the index through its filter, which is an arbitrary program (Git LFS's writes
+        to .git/lfs)."""
+        try:
+            out = self._git(*_GIT_LIST_FILTERS)
+        except WorkspaceError:
+            return {}  # exit code 1: no filters configured
+        env = _git_env()
+        count = int(env.get("GIT_CONFIG_COUNT") or 0)
+        names = {k.rpartition(".")[0] for k in out.decode("utf-8", "surrogateescape").split("\0")}
+        overrides: dict[str, str] = {}
+        for name in sorted(names - {""}):
+            for key, value in (("clean", ""), ("process", ""), ("required", "false")):
+                overrides[f"GIT_CONFIG_KEY_{count}"] = f"{name}.{key}"
+                overrides[f"GIT_CONFIG_VALUE_{count}"] = value
+                count += 1
+        return {**overrides, "GIT_CONFIG_COUNT": str(count)}
+
+    def _git(
+        self, *args: str, stdin: bytes | None = None, env: dict[str, str] | None = None
+    ) -> bytes:
+        if not args or (args[0] not in _GIT_READ_ONLY and args != _GIT_LIST_FILTERS):
             raise WorkspaceError("Refusing to run a git command that is not read-only")
         # core.fsmonitor/hooksPath off: a repo's local config must not make us run programs.
         cmd = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
@@ -151,7 +174,7 @@ class Workspace:
                 capture_output=True,
                 timeout=_GIT_TIMEOUT_SECONDS,
                 check=False,
-                env=_git_env(),
+                env={**_git_env(), **(env or {})},
             )
         except subprocess.TimeoutExpired as exc:
             raise WorkspaceError(f"git {args[0]} timed out") from exc
@@ -187,7 +210,7 @@ class Workspace:
         """Files that differ between `base_sha` and the working tree, untracked included."""
         diff = self._git(
             "diff-index", "--raw", "-z", "--no-abbrev", "--no-renames", "--relative",
-            "--ignore-submodules=all", base_sha, "--",
+            "--ignore-submodules=all", base_sha, "--", env=self._filters_off(),
         ).decode("utf-8", "replace")  # fmt: skip
         fields = diff.split("\0")
         raw: list[str] = []

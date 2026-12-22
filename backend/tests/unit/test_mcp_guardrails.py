@@ -121,9 +121,19 @@ def test_repo_config_cannot_run_programs(repo: Path, tmp_path: Path) -> None:
     marker = tmp_path / "ran"
     program = f"touch {marker}; cat"
     (repo / ".gitattributes").write_text("*.py filter=x diff=x\n")
-    for key in ("filter.x.clean", "diff.x.command", "diff.x.textconv", "diff.external"):
+    for key in (
+        "filter.x.clean",
+        "filter.x.process",
+        "diff.x.command",
+        "diff.x.textconv",
+        "diff.external",
+    ):
         _git(repo, "config", key, program)
+    _git(repo, "config", "filter.x.required", "true")
     _git(repo, "config", "core.fsmonitor", program)
+    # A file as new as the index is "racy": git re-reads it through the clean filter to compare.
+    index_time = (repo / ".git/index").stat().st_mtime_ns
+    os.utime(repo / _module(0), ns=(index_time, index_time))
     (repo / "pkg/core.py").write_text("x = 1\n")
     ws = Workspace(repo)
     assert "pkg/core.py" in ws.changed_files(ws.head() or "")
