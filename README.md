@@ -206,7 +206,7 @@ Claude Code, Claude Desktop, Cursor, VS Code, Windsurf and Codex from your paths
 | `get_file_context` | before editing a file: role, imports, dependents, risk, symbols, tests, hint |
 | `blast_radius` | files impacted by changing a set of paths, by depth, plus tests to run |
 | `find_tests_for` | tests that cover a set of paths |
-| `check_change` | after editing: diff against a git ref, `pass` / `warn` / `fail` with reasons |
+| `check_change` | after editing: diff against a git ref, `pass` / `warn` / `fail` with reasons, plus only the lint findings the edit introduced |
 | `codebase_map` | status of `.repoatlas/MAP.md`; `write: true` refreshes it when the server runs with `--allow-map-write` |
 | `debug_error` | paste a stack trace or error message: failing code, frames in this repo, callers, tests, likely cause |
 | `get_findings` | lint suggestions by file, category or severity: dead code, unused imports, risky, async and leak patterns |

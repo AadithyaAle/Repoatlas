@@ -141,6 +141,35 @@ def test_check_change_pass_then_fail_on_cycle(repo: Path) -> None:
     assert out["tests_to_run"] == ["tests/test_core.py"]
 
 
+def test_check_change_reports_only_findings_the_edit_introduced(repo: Path) -> None:
+    old = "import os\nfrom pkg.core import helper\n\n\ndef run():\n    return helper()\n"
+    (repo / "pkg/service.py").write_text(old)
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "unused import")
+    ws = Workspace(repo)
+    assert "new_findings" not in queries.check_change(ws, "HEAD")
+
+    (repo / "pkg/service.py").write_text("import json\n" + old + "# note\n")
+    out = view(queries.check_change(ws, "HEAD"), 10)
+    assert out["result"] == "warn"  # suggestions never fail the check
+    assert out["summary"] == "1 new lint finding(s)"
+    assert list(out["new_findings"]) == ["unused-import"]
+    assert out["new_findings"]["unused-import"]["at"] == [
+        "pkg/service.py:1 `json` is imported but never used"
+    ]
+
+    (repo / "pkg/service.py").write_text(old + "\n\ndef later():\n    pass\n")
+    out = view(queries.check_change(ws, "HEAD"), 10)
+    assert out["result"] == "pass"  # info only: `later` may simply not be wired up yet
+    assert list(out["new_findings"]) == ["unused-symbol"]
+
+
+def test_check_change_ignores_other_files_when_the_edit_does_not_parse(repo: Path) -> None:
+    (repo / "pkg/service.py").write_text("def run(:\n")
+    out = view(queries.check_change(Workspace(repo), "HEAD"), 10)
+    assert out["result"] == "fail"
+    assert "new_findings" not in out
+
+
 def test_check_change_flags_imports_of_deleted_files(repo: Path) -> None:
     (repo / "web/src/util.ts").unlink()
     out = view(queries.check_change(Workspace(repo), "HEAD"), 10)

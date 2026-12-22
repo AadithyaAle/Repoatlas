@@ -198,6 +198,18 @@ async def test_every_answer_fits_its_budget(repo: Path, max_tokens: int) -> None
             assert estimate_tokens(contents[0].text) <= max_tokens or "guide" in str(resource.uri)  # type: ignore[union-attr]
 
 
+async def test_many_new_findings_fit_the_budget(repo: Path) -> None:
+    for i in range(MODULES):
+        path = repo / _module(i)
+        path.write_text(f"import json\n{path.read_text()}")
+    async with Client(build_server(Workspace(repo), max_tokens=600)) as client:
+        text = await _call(client, "check_change", {"limit": 100})
+    assert estimate_tokens(text) <= 600
+    out = json.loads(text)
+    shown = out["new_findings"]["unused-import"]["at"]
+    assert len(shown) + out["new_findings_more"] == MODULES
+
+
 async def test_truncation_is_announced(repo: Path) -> None:
     async with Client(build_server(Workspace(repo), max_tokens=300)) as client:
         text = await _call(client, "find_symbol", {"query": "handler", "limit": 100})

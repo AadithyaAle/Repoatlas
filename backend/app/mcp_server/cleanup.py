@@ -8,7 +8,7 @@ from app.engine.findings import SEVERITY_ORDER, Finding
 from app.engine.lint_rules import RULES, Category, Severity, lint_rule_draft
 from app.engine.types import Language
 from app.mcp_server.budget import Page
-from app.mcp_server.queries import Json, is_test_path, suggest, tests_for
+from app.mcp_server.queries import Json, findings_by_rule, is_test_path, suggest, tests_for
 from app.mcp_server.workspace import Workspace, WorkspaceError
 
 _WEIGHT = {Severity.ERROR: 5.0, Severity.WARNING: 2.0, Severity.INFO: 0.5}
@@ -43,23 +43,12 @@ def _select(ws: Workspace, path: str, kind: str, severity: str) -> list[Finding]
     return found
 
 
-def _by_rule(findings: list[Finding]) -> dict[str, Json]:
-    """Grouped so that a rule's severity and fix are sent once, not per finding."""
-    out: dict[str, Json] = {}
-    for f in findings:
-        group = out.setdefault(
-            f.rule.id, {"severity": f.rule.severity.value, "fix": f.rule.hint, "at": []}
-        )
-        group["at"].append(f"{f.path}:{f.line} {f.message}")
-    return out
-
-
 def get_findings(ws: Workspace, path: str = "", kind: str = "", severity: str = "") -> Json:
     found = _select(ws, path, kind, severity)
     out: Json = {
         "total": len(found),
         "by_severity": dict(Counter(f.rule.severity.value for f in found)),
-        "findings": Page(found, fmt=_by_rule),
+        "findings": Page(found, fmt=findings_by_rule),
     }
     if ws.index().truncated:
         out["note"] = "Only part of the repository is indexed; unused-* findings may be wrong."

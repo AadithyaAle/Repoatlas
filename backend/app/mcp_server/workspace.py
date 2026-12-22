@@ -317,6 +317,15 @@ class Workspace:
             index.findings = scan(index.result, index.sources, self._scan_cache)
         return index.findings
 
+    def base_findings(self, base_sha: str) -> list[Finding]:
+        """Findings of the committed tree at `base_sha`, cached with its analysis."""
+        base = self.base_index(base_sha)
+        if base.findings is None:
+            # A copy: files the edit left alone are not scanned twice, and the working tree's
+            # own cache keeps its entries.
+            base.findings = scan(base.result, base.sources, dict(self._scan_cache))
+        return base.findings
+
     def base_index(self, base_sha: str) -> Index:
         """Analysis of the committed tree at `base_sha` (cached per SHA)."""
         if base_sha in self._base_cache:

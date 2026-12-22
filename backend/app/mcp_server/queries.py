@@ -11,7 +11,10 @@ import re
 from collections import Counter
 from typing import Any
 
+from app.engine.findings import SEVERITY_ORDER, Finding
+from app.engine.findings_diff import new_findings
 from app.engine.graph_algorithms import blast_radius, risk_level
+from app.engine.lint_rules import Severity
 from app.engine.types import AnalysisResult, BlastRadiusResult, FileRole
 from app.mcp_server.budget import Page, clip
 from app.mcp_server.workspace import Index, Workspace, WorkspaceError
@@ -242,6 +245,40 @@ def blast(index: Index, paths: list[str]) -> Json:
     return out
 
 
+def findings_by_rule(findings: list[Finding]) -> dict[str, Json]:
+    """Grouped so that a rule's severity and fix are sent once, not per finding."""
+    out: dict[str, Json] = {}
+    for f in findings:
+        group = out.setdefault(
+            f.rule.id, {"severity": f.rule.severity.value, "fix": f.rule.hint, "at": []}
+        )
+        group["at"].append(f"{f.path}:{f.line} {f.message}")
+    return out
+
+
+def _introduced(ws: Workspace, base_sha: str, changed: set[str]) -> list[Finding]:
+    """Findings the working tree has and `base_sha` did not, worst first."""
+    cur, old = ws.index(), ws.base_index(base_sha)
+    found = new_findings(
+        ws.base_findings(base_sha),
+        ws.findings(),
+        old.sources,
+        cur.sources,
+        frozenset(p for p, f in old.result.files.items() if f.parse_warning),
+    )
+    unread = set(old.skipped)  # no old text to compare with
+    found = [f for f in found if f.path not in unread]
+    # An edit can also leave dead code in a file it did not touch. That is only certain when both
+    # sides were read in full: a file left out, or one that no longer parses, hides uses.
+    partial = (
+        cur.truncated
+        or old.truncated
+        or set(cur.skipped) != unread
+        or any(p in changed and f.parse_warning for p, f in cur.result.files.items())
+    )
+    return [f for f in found if f.path in changed] if partial else found
+
+
 def _edge_set(result: AnalysisResult) -> set[tuple[str, str]]:
     return {(e.source, e.target) for e in result.graph.edges}
 
@@ -286,11 +323,17 @@ def check_change(ws: Workspace, base: str) -> Json:
         problems.append(f"{len(new_warnings)} file(s) with new syntax errors")
     if broken:
         problems.append(f"{len(broken)} import(s) of deleted files")
+    introduced = _introduced(ws, base_sha, changed_set)
+    notable = sum(
+        SEVERITY_ORDER[f.rule.severity] <= SEVERITY_ORDER[Severity.WARNING] for f in introduced
+    )
     warnings: list[str] = []
     if unresolved_delta > 0:
         warnings.append(f"{unresolved_delta} more unresolved internal import(s): check paths")
     if became_god:
         warnings.append(f"{len(became_god)} file(s) became GOD_MODULE")
+    if notable:
+        warnings.append(f"{notable} new lint finding(s)")
 
     out: Json = {
         "base": base_sha[:12],
@@ -308,6 +351,8 @@ def check_change(ws: Workspace, base: str) -> Json:
         out["imports_of_deleted_files"] = Page(broken)
     if became_god:
         out["became_god_module"] = Page(became_god)
+    if introduced:
+        out["new_findings"] = Page(introduced, fmt=findings_by_rule)
     if added:
         out["new_imports"] = Page([f"{s} -> {t}" for s, t in added])
     if removed:
@@ -321,6 +366,8 @@ def check_change(ws: Workspace, base: str) -> Json:
     out["next"] = (
         "Fix every problem, then call check_change again."
         if problems
+        else "Look at new_findings (suggestions; this edit introduced them), then run tests_to_run."
+        if introduced
         else "Run tests_to_run, then open the PR."
     )
     return out
