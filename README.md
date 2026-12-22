@@ -210,7 +210,16 @@ Claude Code, Claude Desktop, Cursor, VS Code, Windsurf and Codex from your paths
 | `codebase_map` | status of `.repoatlas/MAP.md`; `write: true` refreshes it when the server runs with `--allow-map-write` |
 
 Also provided: resources `repoatlas://guide`, `repoatlas://overview` and `repoatlas://map`, and prompts
-`onboard` and `safe_change`. Lists are capped by `limit` and a capped list reports `<key>_more`.
+`onboard` and `safe_change`.
+
+**Token budget.** Every tool answer is one page of at most about 1,500 tokens (estimated from its
+size). Change it with `--max-tokens` (300 to 4,000) or `REPOATLAS_MAX_TOKENS`; each tool also has a
+fixed ceiling the flag cannot raise. Lists are capped by `limit`, a capped list reports `<key>_more`,
+and `more_available` gives the `offset` of the next page.
+
+**Never touches your project.** The server edits no files and runs only a fixed list of
+read-only git commands, so it never stages, commits, fetches or refreshes `.git/index`. The one exception is the
+codebase map below, which is off by default.
 
 **Codebase map.** So agents need not call tools every session, RepoAtlas can write one overview file,
 `.repoatlas/MAP.md` (at most 6 KB, only rewritten when the import graph changes, never over a file it

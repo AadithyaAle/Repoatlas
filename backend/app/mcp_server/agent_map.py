@@ -22,6 +22,7 @@ from typing import Any
 
 from app.engine.types import FileRole
 from app.mcp_server import queries
+from app.mcp_server.budget import view
 from app.mcp_server.workspace import Index, Workspace, WorkspaceError
 
 MAP_DIR = ".repoatlas"
@@ -52,8 +53,8 @@ def _md(text: str) -> str:
     return text.replace("`", "'").replace("\n", " ").replace("-->", "--").strip()[:200]
 
 
-def render(index: Index, head: str | None) -> str:
-    data: dict[str, Any] = queries.overview(index, head, None, 10)
+def render(index: Index, head: str | None, max_bytes: int = MAX_MAP_BYTES) -> str:
+    data: dict[str, Any] = view(queries.overview(index, head, None), 10)
     metrics = index.result.metrics
     fp = fingerprint(index)
     commit = (head or "none")[:12]
@@ -113,7 +114,7 @@ def render(index: Index, head: str | None) -> str:
     size = 0
     for section in sections:
         block = "\n".join(section) + "\n"
-        if size + len(block.encode()) > MAX_MAP_BYTES:
+        if size + len(block.encode()) > min(max_bytes, MAX_MAP_BYTES):
             break
         out.append(block)
         size += len(block.encode())

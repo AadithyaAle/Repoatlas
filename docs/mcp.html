@@ -84,7 +84,7 @@
       <p class="lead">RepoAtlas runs as a local <a href="https://modelcontextprotocol.io">Model Context Protocol</a> server so Claude Code, Cursor, VS Code, Codex and other agents learn a codebase from a few compact answers instead of reading file after file. It indexes your local checkout, uncommitted changes included, and never runs your code.</p>
 
       <div class="cards two">
-        <div class="card"><h3>Fewer tokens</h3><p>One <code>repo_overview</code> call (about 1 KB of JSON) replaces listing and opening dozens of files. Every list is capped and says how much it hid.</p></div>
+        <div class="card"><h3>Fewer tokens</h3><p>One <code>repo_overview</code> call (about 1 KB of JSON) replaces listing and opening dozens of files. Every answer fits a token budget, and a shortened list says how much it hid.</p></div>
         <div class="card"><h3>Safer edits</h3><p><code>get_file_context</code> before an edit, <code>check_change</code> after it: new import cycles, imports of deleted files and syntax errors fail the check.</p></div>
       </div>
 
@@ -193,10 +193,10 @@
 
       <h2 id="security">Security model</h2>
       <ul>
-        <li>Analysed code is parsed, never imported or executed. The only subprocess is <code>git</code> with read-only subcommands, with hooks and fsmonitor disabled.</li>
+        <li>Analysed code is parsed, never imported or executed. The only subprocess is <code>git</code>, limited to a fixed list of read-only commands, with hooks, filters and fsmonitor disabled. It never stages, commits, fetches or refreshes <code>.git/index</code>.</li>
         <li>Every path an agent sends must resolve inside <code>--root</code>; <code>..</code>, absolute paths elsewhere and symlink escapes are refused.</li>
         <li>Symlinked and special files (FIFOs, devices) in the repository are not indexed, so a malicious repository cannot pull files from outside it into your agent's context.</li>
-        <li>Git refs are validated so they can never be read as options. Tool inputs are capped (at most 200 paths per call, list limits up to 100).</li>
+        <li>Git refs are validated so they can never be read as options. Tool inputs are capped (at most 200 paths per call, list limits up to 100). Each answer is at most about 1,500 tokens; set <code>--max-tokens</code> from 300 to 4,000 to change that.</li>
         <li>File and symbol names come from repository content; the server tells agents to treat them as data. Names written to the map are stripped of Markdown and comment syntax.</li>
       </ul>
 

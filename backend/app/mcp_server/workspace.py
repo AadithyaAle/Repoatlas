@@ -1,10 +1,11 @@
 """Local working-tree access for the MCP server: list, read, index and diff a checkout.
 
-Read-only by construction. The only subprocess is `git` with read-only subcommands, and
-analysed code is parsed, never executed. Every path a caller supplies goes through
-`Workspace.resolve`, which refuses anything outside the configured root.
+Read-only by construction. The only subprocess is `git`, restricted to the plumbing commands in
+`_GIT_READ_ONLY`, and analysed code is parsed, never executed. Every path a caller supplies goes
+through `Workspace.resolve`, which refuses anything outside the configured root.
 """
 
+import hashlib
 import os
 import posixpath
 import re
@@ -20,12 +21,34 @@ from app.engine.types import AnalysisResult
 DEFAULT_MAX_FILES = 5000
 DEFAULT_MAX_FILE_BYTES = 300_000
 _GIT_TIMEOUT_SECONDS = 30
+_MAX_HASH_BYTES = 10_000_000
+# The only git commands this server can run. `git diff` and `git status` are left out on purpose:
+# both may rewrite `.git/index`, and `git diff` can run filters and diff drivers from the config.
+_GIT_READ_ONLY = frozenset({"rev-parse", "ls-files", "ls-tree", "cat-file", "diff-index"})
+# `git config` can write, so only this exact query is allowed.
+_GIT_LIST_FILTERS = ("config", "--null", "--name-only", "--get-regexp", r"^filter\.")
+# Inherited GIT_* variables can point git at another repository or index, or make it write trace
+# files, so only the ones that locate git and its configuration are kept.
+_GIT_ENV_KEPT = re.compile(
+    r"^GIT_(EXEC_PATH|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM"
+    r"|CONFIG_(GLOBAL|SYSTEM|NOSYSTEM|COUNT|KEY_\d+|VALUE_\d+))$"
+)
 # Refs only; no leading dash, so a ref can never be read as a git option.
 _SAFE_REF = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/~^@{}-]{0,199}$")
 
 
 class WorkspaceError(ValueError):
     """A caller error worth reporting back to the agent verbatim (bad path, bad ref...)."""
+
+
+def _git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k[:4] != "GIT_" or _GIT_ENV_KEPT.match(k)}
+    env["GIT_OPTIONAL_LOCKS"] = "0"  # no opportunistic writes to .git
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    # A partial clone fetches missing objects on read, which would write to .git/objects.
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_ALLOW_PROTOCOL"] = "none"  # same, for git older than 2.45
+    return env
 
 
 @dataclass(slots=True)
@@ -117,17 +140,44 @@ class Workspace:
         return norm
 
     # ------------------------------------------------------------------- git
-    def _git(self, *args: str, stdin: bytes | None = None) -> bytes:
+    def _filters_off(self) -> dict[str, str]:
+        """Variables that blank every configured clean/smudge filter. `diff-index` re-reads a file
+        as new as the index through its filter, which is an arbitrary program (Git LFS's writes
+        to .git/lfs)."""
+        try:
+            out = self._git(*_GIT_LIST_FILTERS)
+        except WorkspaceError:
+            return {}  # exit code 1: no filters configured
+        env = _git_env()
+        count = int(env.get("GIT_CONFIG_COUNT") or 0)
+        names = {k.rpartition(".")[0] for k in out.decode("utf-8", "surrogateescape").split("\0")}
+        overrides: dict[str, str] = {}
+        for name in sorted(names - {""}):
+            for key, value in (("clean", ""), ("process", ""), ("required", "false")):
+                overrides[f"GIT_CONFIG_KEY_{count}"] = f"{name}.{key}"
+                overrides[f"GIT_CONFIG_VALUE_{count}"] = value
+                count += 1
+        return {**overrides, "GIT_CONFIG_COUNT": str(count)}
+
+    def _git(
+        self, *args: str, stdin: bytes | None = None, env: dict[str, str] | None = None
+    ) -> bytes:
+        if not args or (args[0] not in _GIT_READ_ONLY and args != _GIT_LIST_FILTERS):
+            raise WorkspaceError("Refusing to run a git command that is not read-only")
         # core.fsmonitor/hooksPath off: a repo's local config must not make us run programs.
         cmd = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
         cmd += ["-C", str(self.root), *args]
-        proc = subprocess.run(  # fixed argv, read-only git subcommands
-            cmd,
-            input=stdin,
-            capture_output=True,
-            timeout=_GIT_TIMEOUT_SECONDS,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(  # fixed argv, read-only git subcommands
+                cmd,
+                input=stdin,
+                capture_output=True,
+                timeout=_GIT_TIMEOUT_SECONDS,
+                check=False,
+                env={**_git_env(), **(env or {})},
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise WorkspaceError(f"git {args[0]} timed out") from exc
         if proc.returncode != 0:
             message = proc.stderr.decode("utf-8", "replace").strip().splitlines()
             raise WorkspaceError(f"git {args[0]} failed: {message[0] if message else 'error'}")
@@ -158,12 +208,41 @@ class Workspace:
 
     def changed_files(self, base_sha: str) -> list[str]:
         """Files that differ between `base_sha` and the working tree, untracked included."""
-        diff = self._git("diff", "--name-only", "-z", "--no-renames", base_sha, "--")
+        diff = self._git(
+            "diff-index", "--raw", "-z", "--no-abbrev", "--no-renames", "--relative",
+            "--ignore-submodules=all", base_sha, "--", env=self._filters_off(),
+        ).decode("utf-8", "replace")  # fmt: skip
+        fields = diff.split("\0")
+        raw: list[str] = []
+        for meta, path in zip(fields[::2], fields[1::2], strict=False):
+            _, _, old_oid, new_oid, status = meta.split(" ")
+            # An all-zero new oid only means the file's timestamp differs from the git index.
+            touched = status == "M" and not new_oid.strip("0")
+            if not (touched and self._same_content(path, old_oid)):
+                raw.append(path)
         untracked = self._git("ls-files", "-z", "--others", "--exclude-standard")
-        raw = (diff + untracked).decode("utf-8", "replace").split("\0")
+        raw += untracked.decode("utf-8", "replace").split("\0")
         # The generated codebase map is RepoAtlas's own output, not a change to review.
         names = {n for n in raw if n and not n.startswith(".repoatlas/")}
         return sorted(names)
+
+    def _same_content(self, path: str, oid: str) -> bool:
+        """Whether a file still hashes to blob `oid`. Done here because the git commands that
+        answer this either refresh `.git/index` or run configured filter programs."""
+        try:
+            st = (self.root / path).lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_HASH_BYTES:
+                return False
+            data = (self.root / path).read_bytes()
+        except OSError:
+            return False
+        algorithm = "sha1" if len(oid) == 40 else "sha256"
+        # Second form: a checkout with core.autocrlf, where the blob has LF line endings.
+        return any(
+            hashlib.new(algorithm, b"blob %d\0" % len(d) + d, usedforsecurity=False).hexdigest()
+            == oid
+            for d in (data, data.replace(b"\r\n", b"\n"))
+        )
 
     # ----------------------------------------------------------------- files
     def _list_paths(self) -> list[str]:
@@ -250,7 +329,7 @@ class Workspace:
     def _cat_files(self, sha: str, paths: list[str]) -> dict[str, bytes]:
         if not paths:
             return {}
-        request = "".join(f"{sha}:{p}\n" for p in paths).encode()
+        request = "".join(f"{sha}:./{p}\n" for p in paths).encode()
         data = self._git("cat-file", "--batch", stdin=request)
         files: dict[str, bytes] = {}
         pos = 0
