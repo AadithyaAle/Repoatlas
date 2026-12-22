@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
+from app.engine.pipeline import analyze_sources, imports_of_missing
 from app.mcp_server import agent_map, queries
 from app.mcp_server.budget import view
 from app.mcp_server.cli import main as cli_main
@@ -175,6 +176,46 @@ def test_check_change_flags_imports_of_deleted_files(repo: Path) -> None:
     out = view(queries.check_change(Workspace(repo), "HEAD"), 10)
     assert out["result"] == "fail"
     assert out["imports_of_deleted_files"] == ["web/src/app.ts -> web/src/util.ts"]
+
+
+def test_check_change_accepts_a_rename_once_importers_are_updated(repo: Path) -> None:
+    (repo / "pkg/core.py").rename(repo / "pkg/base.py")
+    ws = Workspace(repo)
+    out = view(queries.check_change(ws, "HEAD"), 10)
+    assert out["result"] == "fail"
+    assert out["imports_of_deleted_files"] == [
+        "pkg/service.py -> pkg/core.py",
+        "tests/test_core.py -> pkg/core.py",
+    ]
+
+    for rel in ("pkg/service.py", "tests/test_core.py"):
+        (repo / rel).write_text(FILES[rel].replace("pkg.core", "pkg.base"))
+    out = view(queries.check_change(ws, "HEAD"), 10)
+    assert out["result"] == "pass"
+    assert "imports_of_deleted_files" not in out
+
+
+@pytest.mark.parametrize(
+    ("files", "missing", "broken"),
+    [
+        # The import is gone.
+        ({"a.py": "x = 1\n"}, "b.py", []),
+        # Another file now answers to the same specifier.
+        ({"a.ts": "import './b';\n", "b/index.ts": ""}, "b.ts", []),
+        ({"a.py": "import b\n", "b/__init__.py": ""}, "b.py", []),
+        ({"a.py": "from p import b\n", "p/__init__.py": "", "p/b/__init__.py": ""}, "p/b.py", []),
+        # `from p import b` falls back to the package, which may or may not define `b`.
+        ({"a.py": "from p import b\n", "p/__init__.py": "def b(): ...\n"}, "p/b.py", []),
+        ({"a.py": "from p import b\n", "p/__init__.py": ""}, "p/b.py", ["a.py"]),
+        ({"a.py": "from p import b, c\n", "p/c.py": ""}, "p/b.py", ["a.py"]),
+        ({"p/__init__.py": "", "p/a.py": "from .b import f\n"}, "p/b.py", ["p/a.py"]),
+        # A module with the same name as what is imported from it.
+        ({"a.py": "from b import b\n", "b/__init__.py": "from b.x import b\n"}, "b.py", []),
+    ],
+)
+def test_imports_of_missing(files: dict[str, str], missing: str, broken: list[str]) -> None:
+    parsed = analyze_sources(files, {}).files
+    assert imports_of_missing(parsed, {}, {missing}) == [(path, missing) for path in broken]
 
 
 async def test_server_tools_end_to_end(repo: Path) -> None:

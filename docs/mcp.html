@@ -184,12 +184,11 @@
       <div class="table-wrap"><table>
         <thead><tr><th>Result</th><th>Reasons</th></tr></thead>
         <tbody>
-          <tr><td><code>fail</code></td><td>A new import cycle, a file with new syntax errors, or a deleted file that remaining files imported at <code>base</code>.</td></tr>
+          <tr><td><code>fail</code></td><td>A new import cycle, a file with new syntax errors, or an import of a deleted or renamed file that was not updated.</td></tr>
           <tr><td><code>warn</code></td><td>More unresolved internal imports than before, a file that became a <code>GOD_MODULE</code>, or a new lint finding of severity <code>error</code> or <code>warning</code>.</td></tr>
           <tr><td><code>pass</code></td><td>None of the above. New <code>info</code> findings are still listed.</td></tr>
         </tbody>
       </table></div>
-      <p class="small"><strong>Known limitation:</strong> after you delete or rename a file, <code>imports_of_deleted_files</code> lists the files that imported it at <code>base</code>, even if you have already updated them. Check those files; if their imports are correct, the entry can be ignored.</p>
 
       <h2 id="lint">How lint findings work</h2>
       <p>RepoAtlas has its own small set of checks for Python, JavaScript and TypeScript. It does not run Ruff, ESLint or any other linter, does not read their configuration, and never applies a fix. Keep your own linter: these findings help an agent see problems early and do not replace it.</p>
