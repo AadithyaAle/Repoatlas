@@ -10,6 +10,7 @@ import pytest
 from mcp import Client
 
 from app.mcp_server import agent_map, queries
+from app.mcp_server.budget import view
 from app.mcp_server.cli import main as cli_main
 from app.mcp_server.server import build_server
 from app.mcp_server.workspace import Workspace, WorkspaceError
@@ -93,27 +94,27 @@ def test_index_without_git(tmp_path: Path) -> None:
 
 def test_file_context_and_tests(repo: Path) -> None:
     ws = Workspace(repo)
-    ctx = queries.file_context(ws.index(), ws, "pkg/core.py", limit=10)
+    ctx = view(queries.file_context(ws.index(), ws, "pkg/core.py"), 10)
     assert ctx["imported_by"] == ["pkg/service.py", "tests/test_core.py"]
     assert ctx["transitive_dependents"] == 2  # api.py, main.py
     assert ctx["symbols"]["functions"] == ["helper"]
     assert ctx["tests"] == ["tests/test_core.py"]
 
-    missing = queries.file_context(ws.index(), ws, "core.py", limit=10)
+    missing = view(queries.file_context(ws.index(), ws, "core.py"), 10)
     assert missing["did_you_mean"] == ["pkg/core.py"]
-    unsupported = queries.file_context(ws.index(), ws, "README.md", limit=10)
+    unsupported = view(queries.file_context(ws.index(), ws, "README.md"), 10)
     assert "not a supported source file" in unsupported["reason"]
 
 
 def test_caps_are_announced(repo: Path) -> None:
     ws = Workspace(repo)
-    ctx = queries.file_context(ws.index(), ws, "pkg/core.py", limit=1)
+    ctx = view(queries.file_context(ws.index(), ws, "pkg/core.py"), 1)
     assert ctx["imported_by"] == ["pkg/service.py"]
     assert ctx["imported_by_more"] == 1
 
 
 def test_blast_radius_union(repo: Path) -> None:
-    out = queries.blast(Workspace(repo).index(), ["pkg/core.py", "nope.py"], limit=20)
+    out = view(queries.blast(Workspace(repo).index(), ["pkg/core.py", "nope.py"]), 20)
     assert out["by_depth"]["1"] == ["pkg/service.py", "tests/test_core.py"]
     assert out["by_depth"]["3"] == ["main.py"]
     assert out["tests_to_run"] == ["tests/test_core.py"]
@@ -121,18 +122,18 @@ def test_blast_radius_union(repo: Path) -> None:
 
 
 def test_search_symbols(repo: Path) -> None:
-    out = queries.search_symbols(Workspace(repo).index(), "help", limit=5)
+    out = view(queries.search_symbols(Workspace(repo).index(), "help"), 5)
     assert out["matches"][0] == {"path": "pkg/core.py", "symbol": "helper", "kind": "function"}
 
 
 def test_check_change_pass_then_fail_on_cycle(repo: Path) -> None:
     ws = Workspace(repo)
-    clean = queries.check_change(ws, "HEAD", limit=10)
+    clean = view(queries.check_change(ws, "HEAD"), 10)
     assert clean["result"] == "pass"
     assert clean["changed_files"] == []
 
     (repo / "pkg/core.py").write_text("from pkg.api import run\n\n\ndef helper():\n    return 1\n")
-    out = queries.check_change(ws, "HEAD", limit=10)
+    out = view(queries.check_change(ws, "HEAD"), 10)
     assert out["result"] == "fail"
     assert out["changed_files"] == ["pkg/core.py"]
     assert out["new_cycles"]
@@ -142,7 +143,7 @@ def test_check_change_pass_then_fail_on_cycle(repo: Path) -> None:
 
 def test_check_change_flags_imports_of_deleted_files(repo: Path) -> None:
     (repo / "web/src/util.ts").unlink()
-    out = queries.check_change(Workspace(repo), "HEAD", limit=10)
+    out = view(queries.check_change(Workspace(repo), "HEAD"), 10)
     assert out["result"] == "fail"
     assert out["imports_of_deleted_files"] == ["web/src/app.ts -> web/src/util.ts"]
 

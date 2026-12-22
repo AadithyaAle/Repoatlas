@@ -1,7 +1,7 @@
-"""Pure, token-budgeted views over an `Index`. Every function returns a small JSON-ready dict.
+"""Pure queries over an `Index`. Every function returns a dict that `budget.render` serialises.
 
 Conventions for every response:
-- lists are capped by `limit`; a capped list is followed by `<key>_more: <hidden count>`
+- lists that can grow with the repository are `Page`s, so the budget layer can cut them
 - `next` says what the agent should do with the answer
 """
 
@@ -13,6 +13,7 @@ from typing import Any
 
 from app.engine.graph_algorithms import blast_radius, risk_level
 from app.engine.types import AnalysisResult, BlastRadiusResult, FileRole
+from app.mcp_server.budget import Page, clip
 from app.mcp_server.workspace import Index, Workspace, WorkspaceError
 
 Json = dict[str, Any]
@@ -42,10 +43,9 @@ def is_runnable_test(path: str) -> bool:
     return base != "conftest.py" and bool(_TEST_FILE.search(base) or "__tests__/" in path)
 
 
-def _cap(out: Json, key: str, items: list[Any], limit: int) -> None:
-    out[key] = items[:limit]
-    if len(items) > limit:
-        out[f"{key}_more"] = len(items) - limit
+def _cycle(cycle: list[str]) -> list[str]:
+    """A cycle can span hundreds of files; the first few are enough to find it."""
+    return cycle if len(cycle) <= 8 else [*cycle[:8], f"+{len(cycle) - 8} files"]
 
 
 def _stem(path: str) -> str:
@@ -72,7 +72,7 @@ def riskiest(result: AnalysisResult, k: int) -> list[Json]:
     ]
 
 
-def _layout(paths: list[str], k: int) -> list[Json]:
+def _layout(paths: list[str]) -> list[Json]:
     dirs: Counter[str] = Counter()
     for path in paths:
         parts = path.split("/")
@@ -81,10 +81,10 @@ def _layout(paths: list[str], k: int) -> list[Json]:
             if len(parts) > 2
             else (parts[0] + "/" if len(parts) > 1 else ".")
         ] += 1
-    return [{"dir": d, "files": n} for d, n in dirs.most_common(k)]
+    return [{"dir": d, "files": n} for d, n in dirs.most_common()]
 
 
-def overview(index: Index, head: str | None, dirty: int | None, limit: int) -> Json:
+def overview(index: Index, head: str | None, dirty: int | None) -> Json:
     result = index.result
     metrics = result.metrics
     nodes = result.graph.nodes
@@ -103,21 +103,21 @@ def overview(index: Index, head: str | None, dirty: int | None, limit: int) -> J
         "test_files": len(nodes) - len(non_test),
         "languages": dict(languages.most_common()),
         "edges": len(result.graph.edges),
-        "layout": _layout(nodes, limit),
+        "layout": Page(_layout(nodes), announce=False),
     }
     if index.truncated:
         out["truncated"] = f"indexed {len(nodes)} of {index.total_source_files} source files"
-    _cap(out, "entry_points", entry, limit)
-    out["core_files"] = [
-        {"path": p, "role": metrics[p].role.value, "used_by": metrics[p].in_degree}
-        for p in core[:limit]
-    ]
-    _cap(out, "god_modules", god, limit)
-    out["riskiest"] = riskiest(result, min(limit, 5))
+    out["entry_points"] = Page(entry)
+    out["core_files"] = Page(
+        [{"path": p, "role": metrics[p].role.value, "used_by": metrics[p].in_degree} for p in core],
+        announce=False,
+    )
+    out["god_modules"] = Page(god)
+    out["riskiest"] = Page(riskiest(result, 5), cap=5, announce=False)
     cycles = result.cycles.cycles
     out["cycles"] = len(cycles)
     if cycles:
-        out["cycle_examples"] = cycles[:3]
+        out["cycle_examples"] = Page([_cycle(c) for c in cycles], cap=3, announce=False)
     out["imports"] = {"unresolved": result.unresolved_imports, "external": result.external_imports}
     out["next"] = (
         "Read core_files first. Call get_file_context(path) before editing a file and "
@@ -142,7 +142,7 @@ def _unknown(index: Index, ws: Workspace | None, path: str) -> Json:
     return out
 
 
-def tests_for(result: AnalysisResult, paths: list[str], limit: int) -> list[str]:
+def tests_for(result: AnalysisResult, paths: list[str]) -> list[str]:
     """Tests that import the paths (directly or transitively), nearest first, then tests whose
     file name matches a path's name."""
     depth: dict[str, int] = {}
@@ -162,10 +162,10 @@ def tests_for(result: AnalysisResult, paths: list[str], limit: int) -> list[str]
             for n in result.graph.nodes
             if n not in depth and is_runnable_test(n) and _stem(n) in stems
         )
-    return found[: max(limit, 0)]
+    return found
 
 
-def file_context(index: Index, ws: Workspace | None, path: str, limit: int) -> Json:
+def file_context(index: Index, ws: Workspace | None, path: str) -> Json:
     result = index.result
     if path not in result.metrics:
         return _unknown(index, ws, path)
@@ -180,8 +180,8 @@ def file_context(index: Index, ws: Workspace | None, path: str, limit: int) -> J
         "role": m.role.value,
         "importance_rank": f"{rank}/{len(result.metrics)}",
     }
-    _cap(out, "imports", [t for t in result.graph.adjacency[path] if t != path], limit)
-    _cap(out, "imported_by", br.direct_dependents, limit)
+    out["imports"] = Page([t for t in result.graph.adjacency[path] if t != path])
+    out["imported_by"] = Page(br.direct_dependents)
     out["transitive_dependents"] = len(br.transitive_dependents)
     out["risk"] = {
         "score": br.risk_score,
@@ -195,12 +195,12 @@ def file_context(index: Index, ws: Workspace | None, path: str, limit: int) -> J
         ("functions", parsed.functions),
     ):
         if values:
-            _cap(symbols, key, list(values), limit * 2)
+            symbols[key] = Page(list(values))
     if symbols:
         out["symbols"] = symbols
     if m.is_circular:
-        out["in_cycles"] = [c for c in result.cycles.cycles if path in c][:2]
-    out["tests"] = tests_for(result, [path], limit)
+        out["in_cycles"] = Page([_cycle(c) for c in result.cycles.cycles if path in c], cap=2)
+    out["tests"] = Page(tests_for(result, [path]))
     if parsed.parse_warning:
         out["parse_warning"] = parsed.parse_warning
     if hint := _ROLE_HINTS.get(m.role):
@@ -208,7 +208,14 @@ def file_context(index: Index, ws: Workspace | None, path: str, limit: int) -> J
     return out
 
 
-def blast(index: Index, paths: list[str], limit: int) -> Json:
+def _by_depth(pairs: list[tuple[int, str]]) -> dict[str, list[str]]:
+    layers: dict[str, list[str]] = {}
+    for d, path in pairs:
+        layers.setdefault(str(d), []).append(path)
+    return layers
+
+
+def blast(index: Index, paths: list[str]) -> Json:
     result = index.result
     known = [p for p in paths if p in result.graph.reverse_adjacency]
     unknown = [p for p in paths if p not in result.graph.reverse_adjacency]
@@ -223,26 +230,15 @@ def blast(index: Index, paths: list[str], limit: int) -> Json:
         depth.pop(path, None)
     total = len(result.graph.nodes)
     out: Json = {
-        "targets": known,
+        "targets": Page(known, cap=10),
         "impacted": len(depth),
         "impact_pct": round(len(depth) / (total - 1) * 100, 2) if total > 1 else 0.0,
         "risk_level": risk_level(worst),
     }
-    by_depth: dict[int, list[str]] = {}
-    for dep, d in sorted(depth.items(), key=lambda kv: (kv[1], kv[0])):
-        by_depth.setdefault(d, []).append(dep)
-    layers: Json = {}
-    budget = limit
-    for d, items in by_depth.items():
-        shown = items[: max(budget, 0)]
-        budget -= len(shown)
-        layers[str(d)] = shown + (
-            [f"+{len(items) - len(shown)} more"] if len(shown) < len(items) else []
-        )
-    out["by_depth"] = layers
-    out["tests_to_run"] = tests_for(result, known, limit)
+    out["by_depth"] = Page(sorted((d, dep) for dep, d in depth.items()), fmt=_by_depth)
+    out["tests_to_run"] = Page(tests_for(result, known))
     if unknown:
-        out["not_in_graph"] = unknown
+        out["not_in_graph"] = Page(unknown, cap=20)
     return out
 
 
@@ -250,7 +246,7 @@ def _edge_set(result: AnalysisResult) -> set[tuple[str, str]]:
     return {(e.source, e.target) for e in result.graph.edges}
 
 
-def check_change(ws: Workspace, base: str, limit: int) -> Json:
+def check_change(ws: Workspace, base: str) -> Json:
     base_sha = ws.resolve_ref(base)
     changed = ws.changed_files(base_sha)
     cur = ws.index().result
@@ -301,22 +297,22 @@ def check_change(ws: Workspace, base: str, limit: int) -> Json:
         "result": "fail" if problems else ("warn" if warnings else "pass"),
         "summary": "; ".join(problems + warnings) or "no structural regressions",
     }
-    _cap(out, "changed_files", changed, limit)
+    out["changed_files"] = Page(changed)
     if new_cycles:
-        _cap(out, "new_cycles", new_cycles, 3)
+        out["new_cycles"] = Page([_cycle(c) for c in new_cycles], cap=3)
     if fixed_cycles:
         out["fixed_cycles"] = fixed_cycles
     if new_warnings:
-        out["syntax_errors"] = new_warnings
+        out["syntax_errors"] = Page(list(new_warnings.items()), fmt=dict)
     if broken:
-        _cap(out, "imports_of_deleted_files", broken, limit)
+        out["imports_of_deleted_files"] = Page(broken)
     if became_god:
-        out["became_god_module"] = became_god
+        out["became_god_module"] = Page(became_god)
     if added:
-        _cap(out, "new_imports", [f"{s} -> {t}" for s, t in added], limit)
+        out["new_imports"] = Page([f"{s} -> {t}" for s, t in added])
     if removed:
-        _cap(out, "removed_imports", [f"{s} -> {t}" for s, t in removed], limit)
-    radius = blast(ws.index(), in_graph, limit)
+        out["removed_imports"] = Page([f"{s} -> {t}" for s, t in removed])
+    radius = blast(ws.index(), in_graph)
     out["blast_radius"] = {
         "impacted": radius["impacted"],
         "risk_level": radius["risk_level"],
@@ -330,7 +326,7 @@ def check_change(ws: Workspace, base: str, limit: int) -> Json:
     return out
 
 
-def search_symbols(index: Index, query: str, limit: int) -> Json:
+def search_symbols(index: Index, query: str) -> Json:
     q = query.strip().lower()
     if not q:
         raise WorkspaceError("Empty query")
@@ -351,11 +347,6 @@ def search_symbols(index: Index, query: str, limit: int) -> Json:
         if q in path.lower():
             hits.append((3, path, posixpath.basename(path), "file"))
     hits.sort()
-    out: Json = {"query": query}
-    _cap(
-        out,
-        "matches",
-        [{"path": p, "symbol": n, "kind": k} for _, p, n, k in hits],
-        limit,
-    )
+    out: Json = {"query": clip(query, 100)}
+    out["matches"] = Page([{"path": p, "symbol": n, "kind": k} for _, p, n, k in hits])
     return out

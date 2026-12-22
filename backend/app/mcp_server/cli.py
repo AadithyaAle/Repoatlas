@@ -13,6 +13,7 @@ import json
 import os
 import sys
 
+from app.mcp_server.budget import DEFAULT_MAX_TOKENS, MAX_MAX_TOKENS, MIN_MAX_TOKENS
 from app.mcp_server.workspace import Workspace, WorkspaceError
 
 
@@ -20,6 +21,13 @@ def _positive(value: str) -> int:
     number = int(value)
     if number < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _token_budget(value: str) -> int:
+    number = int(value)
+    if not MIN_MAX_TOKENS <= number <= MAX_MAX_TOKENS:
+        raise argparse.ArgumentTypeError(f"must be from {MIN_MAX_TOKENS} to {MAX_MAX_TOKENS}")
     return number
 
 
@@ -31,6 +39,14 @@ def _parser() -> argparse.ArgumentParser:
         help="repository to index (default: $REPOATLAS_ROOT or the current directory)",
     )
     parser.add_argument("--max-files", type=_positive, default=None)
+    parser.add_argument(
+        "--max-tokens",
+        type=_token_budget,
+        default=os.environ.get("REPOATLAS_MAX_TOKENS") or DEFAULT_MAX_TOKENS,
+        help="token budget per tool answer, estimated from its size "
+        f"({MIN_MAX_TOKENS}-{MAX_MAX_TOKENS}, default: $REPOATLAS_MAX_TOKENS or "
+        f"{DEFAULT_MAX_TOKENS})",
+    )
     parser.add_argument(
         "--allow-map-write",
         action="store_true",
@@ -73,4 +89,4 @@ def main(argv: list[str] | None = None) -> None:
             "`pip install 'mcp>=2.3,<3'`. To still give agents a codebase overview without MCP, "
             "run with --write-map and point them at .repoatlas/MAP.md."
         )
-    build_server(ws, allow_map_write=args.allow_map_write).run("stdio")
+    build_server(ws, allow_map_write=args.allow_map_write, max_tokens=args.max_tokens).run("stdio")
