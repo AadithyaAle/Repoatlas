@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
 from app.core.version import VERSION
-from app.mcp_server import agent_map, queries
+from app.mcp_server import agent_map, cleanup, debug, queries
 from app.mcp_server.budget import (
     BYTES_PER_TOKEN,
     DEFAULT_MAX_TOKENS,
@@ -30,6 +30,9 @@ Use it instead of reading or grepping many files:
 2. find_symbol to locate code by name; get_file_context before editing a file.
 3. blast_radius when planning a change to shared files.
 4. check_change after editing: fix every problem until result is pass, then run tests_to_run.
+5. debug_error with a stack trace or error message, before searching for its cause.
+6. For cleanup work: suggest_cleanup_tasks, then get_findings on the chosen file. Both only
+   suggest; apply a fix yourself, and only if the user asked for it.
 Answers are compact JSON under a token budget. `<key>_more` counts hidden items; page with the
 `offset` given in `more_available` only if you need them.
 RepoAtlas is read-only: it never edits files or runs git commands that change the repository.
@@ -44,6 +47,7 @@ GUIDE = """\
 - Prefer copying the pattern in an existing file of the same role and directory.
 - Do not add imports that create cycles; do not grow GOD_MODULE files.
 - After editing: check_change(). `fail` must be fixed. `warn` needs a look.
+- On an error: debug_error(trace) finds the failing code, its callers and its tests.
 - Run only tests_to_run first, then the full suite before the PR.
 """
 
@@ -131,6 +135,43 @@ def build_server(
         """After editing: compare the working tree with git `base`. Returns pass/warn/fail,
         new cycles, broken or new imports, blast radius and tests to run."""
         return run("check_change", lambda: queries.check_change(ws, base), limit, offset)
+
+    @server.tool(annotations=_READ_ONLY, structured_output=False)
+    def debug_error(error: str, limit: int = 8, offset: int = 0) -> str:
+        """Stack trace or error message -> failing code, callers, tests, likely cause."""
+        return run("debug_error", lambda: debug.debug_error(ws, error), limit, offset)
+
+    @server.tool(annotations=_READ_ONLY, structured_output=False)
+    def get_findings(
+        path: str = "",
+        kind: str = "",
+        severity: str = "",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> str:
+        """Lint suggestions, worst first: dead code, unused imports, risky, async and leak
+        patterns. path: file or folder. kind: category or rule. severity: minimum."""
+        return run(
+            "get_findings",
+            lambda: cleanup.get_findings(ws, path, kind, severity),
+            limit,
+            offset,
+        )
+
+    @server.tool(annotations=_READ_ONLY, structured_output=False)
+    def suggest_cleanup_tasks(kind: str = "", limit: int = 5, offset: int = 0) -> str:
+        """Files most worth cleaning up, ranked by severity and number of dependents."""
+        return run(
+            "suggest_cleanup_tasks",
+            lambda: cleanup.suggest_cleanup_tasks(ws, kind),
+            limit,
+            offset,
+        )
+
+    @server.tool(annotations=_READ_ONLY, structured_output=False)
+    def propose_rule(rule: str) -> str:
+        """Draft linter config that stops a get_findings rule from recurring (text only)."""
+        return run("propose_rule", lambda: cleanup.propose_rule(ws, rule))
 
     @server.tool(
         annotations=ToolAnnotations(

@@ -26,6 +26,10 @@ TOOL_CAPS: dict[str, int] = {
     "find_symbol": 2000,
     "check_change": 4000,
     "codebase_map": 500,
+    "get_findings": 3000,
+    "suggest_cleanup_tasks": 3000,
+    "propose_rule": 500,
+    "debug_error": 3000,
 }
 
 # Tokenizers differ, so tokens are estimated from bytes. Code paths and JSON average more than

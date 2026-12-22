@@ -100,6 +100,12 @@ def parse_file(path: str, source: str) -> ParsedFile:
     return parsed
 
 
+def parse_js_tree(path: str, source: str) -> Node:
+    """Syntax tree of a JS/JSX/TS/TSX file, for analyses that need more than `ParsedFile`."""
+    grammar = _GRAMMAR_BY_EXTENSION[_extension(path)]
+    return _parser(grammar).parse(source.encode("utf-8", errors="surrogatepass")).root_node
+
+
 def _append_unique(items: list[str], name: str) -> None:
     if name not in items:
         items.append(name)
