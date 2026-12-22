@@ -61,6 +61,7 @@ class Index:
     truncated: bool  # more source files than `max_files`
     skipped: list[str] = field(default_factory=list)  # too large or not UTF-8 text
     sources: dict[str, str] = field(default_factory=dict)  # text the analysis was built from
+    configs: dict[str, str] = field(default_factory=dict)  # tsconfig and package.json text
     findings: list[Finding] | None = None  # filled on first use by `Workspace.findings`
 
 
@@ -101,6 +102,7 @@ def _build_index(
         truncated=count > max_files,
         skipped=skipped,
         sources=sources,
+        configs=configs,
     )
 
 

@@ -15,6 +15,7 @@ from app.engine.findings import SEVERITY_ORDER, Finding
 from app.engine.findings_diff import new_findings
 from app.engine.graph_algorithms import blast_radius, risk_level
 from app.engine.lint_rules import Severity
+from app.engine.pipeline import imports_of_missing
 from app.engine.types import AnalysisResult, BlastRadiusResult, FileRole
 from app.mcp_server.budget import Page, clip
 from app.mcp_server.workspace import Index, Workspace, WorkspaceError
@@ -286,7 +287,8 @@ def _edge_set(result: AnalysisResult) -> set[tuple[str, str]]:
 def check_change(ws: Workspace, base: str) -> Json:
     base_sha = ws.resolve_ref(base)
     changed = ws.changed_files(base_sha)
-    cur = ws.index().result
+    index = ws.index()
+    cur = index.result
     old = ws.base_index(base_sha).result
     changed_set = set(changed)
     in_graph = [p for p in changed if p in cur.metrics]
@@ -300,9 +302,9 @@ def check_change(ws: Workspace, base: str) -> Json:
     old_edges, cur_edges = _edge_set(old), _edge_set(cur)
     added = sorted(e for e in cur_edges - old_edges if e[0] in changed_set)
     removed = sorted(e for e in old_edges - cur_edges if e[0] in changed_set)
-    broken = sorted(
-        f"{src} -> {dst}" for src, dst in old_edges if dst in deleted and src in cur.metrics
-    )
+    broken = [
+        f"{src} -> {dst}" for src, dst in imports_of_missing(cur.files, index.configs, set(deleted))
+    ]
     new_warnings = {
         p: cur.files[p].parse_warning
         for p in in_graph
