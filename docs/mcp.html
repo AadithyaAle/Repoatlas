@@ -153,7 +153,7 @@
           <tr><td><code>get_file_context</code></td><td>Before editing a file: role, imports, dependents, risk, symbols, tests and a hint.</td></tr>
           <tr><td><code>blast_radius</code></td><td>Files impacted by changing a set of paths, by import depth, plus tests to run.</td></tr>
           <tr><td><code>find_tests_for</code></td><td>Tests that cover a set of paths.</td></tr>
-          <tr><td><code>check_change</code></td><td>After editing: diff the working tree against a git ref. Returns <code>pass</code>, <code>warn</code> or <code>fail</code> with reasons.</td></tr>
+          <tr><td><code>check_change</code></td><td>After editing: diff the working tree against a git ref. Returns <code>pass</code>, <code>warn</code> or <code>fail</code> with reasons, plus the lint findings the edit introduced. Older findings are left out, and findings alone never fail the check.</td></tr>
           <tr><td><code>debug_error</code></td><td>Paste a stack trace or error message: the failing code, frames in this repository, callers, tests and a likely cause.</td></tr>
           <tr><td><code>get_findings</code></td><td>Lint suggestions by file, category or severity: dead code, unused imports, risky, async and leak patterns (Python, JavaScript, TypeScript).</td></tr>
           <tr><td><code>suggest_cleanup_tasks</code></td><td>Files most worth cleaning up, ranked by severity and number of dependents.</td></tr>

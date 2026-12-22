@@ -29,7 +29,8 @@ Use it instead of reading or grepping many files:
    instead of calling repo_overview. Otherwise call repo_overview once per session.
 2. find_symbol to locate code by name; get_file_context before editing a file.
 3. blast_radius when planning a change to shared files.
-4. check_change after editing: fix every problem until result is pass, then run tests_to_run.
+4. check_change after editing: fix problems until result is not fail, then run tests_to_run.
+   new_findings are lint suggestions about this edit only.
 5. debug_error with a stack trace or error message, before searching for its cause.
 6. For cleanup work: suggest_cleanup_tasks, then get_findings on the chosen file. Both only
    suggest; apply a fix yourself, and only if the user asked for it.
@@ -47,6 +48,7 @@ GUIDE = """\
 - Prefer copying the pattern in an existing file of the same role and directory.
 - Do not add imports that create cycles; do not grow GOD_MODULE files.
 - After editing: check_change(). `fail` must be fixed. `warn` needs a look.
+  `new_findings` lists only what the edit introduced; older findings are not your task.
 - On an error: debug_error(trace) finds the failing code, its callers and its tests.
 - Run only tests_to_run first, then the full suite before the PR.
 """
@@ -133,7 +135,8 @@ def build_server(
     @server.tool(annotations=_READ_ONLY, structured_output=False)
     def check_change(base: str = "HEAD", limit: int = 15, offset: int = 0) -> str:
         """After editing: compare the working tree with git `base`. Returns pass/warn/fail,
-        new cycles, broken or new imports, blast radius and tests to run."""
+        new cycles, broken or new imports, lint findings the edit introduced, blast radius
+        and tests to run."""
         return run("check_change", lambda: queries.check_change(ws, base), limit, offset)
 
     @server.tool(annotations=_READ_ONLY, structured_output=False)
@@ -239,7 +242,7 @@ def build_server(
             "1. find_symbol / get_file_context to find the files to change.\n"
             "2. blast_radius on them; if risk is HIGH or CRITICAL, keep public APIs stable.\n"
             "3. Implement, following the pattern of neighbouring files.\n"
-            "4. check_change; fix every problem until result is pass.\n"
+            "4. check_change; fix problems until result is not fail, and look at new_findings.\n"
             "5. Run tests_to_run, then report what changed."
         )
 
